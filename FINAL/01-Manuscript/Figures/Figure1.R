@@ -18,8 +18,8 @@ message("Rendering ",target)
 ###############################################################
 ### FIGURE 1: a factor cross-loading and the network edge   ###
 ###   Row 1: F1-F2 correlation .80, X3 cross-loading .05    ###
-###   Row 2: F1-F2 correlation .55, X5 cross-loads on F1;   ###
-###          X3 cross-loading where its network loading = 0 ###
+###   Row 2: F1-F2 correlation .55, only X3 cross-loads;   ###
+###          X3 cross-loading set to 0.02 ###
 ### Columns: factor model | partial-correlation network |   ###
 ###          edge X3-X4 as X3's cross-loading on F2 grows   ###
 ###############################################################
@@ -277,8 +277,8 @@ edge_plot <- function(Phi, x5_cross_loading, shown_loading, max_loading) {
   points(guide_x, guide_y, pch = 21,
          bg = "white", col = guide_color, cex = 1.1, lwd = 1.5)
   if (zero_crossing) {
-    text(guide_x[1] - 0.012 * diff(x_limits), mean(guide_y),
-         "Network", adj = c(1, 0.5), cex = 0.84, col = guide_color)
+    text(mean(guide_x), min(guide_y) - 0.035 * diff(y_limits),
+         "Network", adj = c(0.5, 1), cex = 0.84, col = guide_color)
   } else {
     text(guide_x[1] - 0.012 * diff(x_limits), network_value + 0.07 * diff(y_limits),
          "Network", adj = c(1, 0.5), cex = 0.84, col = guide_color)
@@ -318,7 +318,7 @@ draw_figure <- function() {
     text(0.5, 0.45, h, font = 2, cex = 1.2, col = ink)
   }
   draw_row(factor_correlation = 0.80, shown_loading = 0.05, max_loading = 0.12, letters = c("A", "B", "C"))
-  draw_row(factor_correlation = 0.55, max_loading = 0.22, x5_cross_loading = 0.12, letters = c("D", "E", "F"))
+  draw_row(factor_correlation = 0.55, max_loading = 0.22, shown_loading = 0.02, letters = c("D", "E", "F"))
 }
 
 if (interactive()) draw_figure()

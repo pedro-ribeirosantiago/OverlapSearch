@@ -162,8 +162,8 @@ example_result <- function(nfac=2, nvar=4, loading=.70, rho=.50, overlap=.125,
   type <- match.arg(type, design.data.types)
   if (!feasible.design(loading, rho, overlap)) {
     stop(sprintf(paste('This design is not possible: an item loading %.2f on its factor and %.2f on a',
-                       'second factor correlated %.2f would have communality %.2f (above 1).'),
-                 loading, generator.cross, rho, overlap.communality(loading, rho)), call.=FALSE)
+                       'second factor correlated %.2f would have communality %.2f (above the limit of %.2f).'),
+                 loading, generator.cross, rho, overlap.communality(loading, rho), generator.max.communality), call.=FALSE)
   }
   report_progress('Estimating the network and detecting communities')
   redraws <- 0L

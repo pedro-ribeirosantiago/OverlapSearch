@@ -10,13 +10,14 @@ here <- local({
   dirname(normalizePath(hit[1L], winslash="/"))
 })
 # Omega is the outcome. Method is not a predictor.
-s <- new.env()
-load(file.path(here, "Simulation2.RData"), envir=s)
-x <- s$detail
-key <- with(x, paste(counter,V))
-stopifnot(all(table(key)==3L), !anyDuplicated(paste(key,x$Method)))
-ok <- x$Status=="completed" & is.finite(x$Omega)
-d <- x[!key %in% key[!ok],]
+# Use the same paired observations as the Study 2 summaries and figures.
+d <- local({
+  old <- options(study2.plot.only = TRUE)
+  tryCatch(source(file.path(here, "Simulation2-Analysis.R"), local = TRUE),
+           finally = options(old))
+  print(overall)
+  x
+})
 names(d)[match(c("datacat","priml","cross","itperfac","size","fc","cor"), names(d))] <-
   c("DataType","Loading","CrossProp","ItemsPerFactor","SampleSize","Factors","FactorCor")
 form <- Omega ~ (DataType + Loading + CrossProp + ItemsPerFactor +
