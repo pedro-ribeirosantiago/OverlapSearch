@@ -13,7 +13,7 @@ authors:
     location: Adelaide, Australia
     email: alyssa.sawyer@adelaide.edu.au
   - name: Adrian Quintero
-    affiliation: BLEND Data Science
+    affiliation: Independent Researcher
     location: Bogotá, Colombia
     email: adrianquintero987@hotmail.com
   - name: Lisa Jamieson
