@@ -14,7 +14,6 @@ source('fuzzy_crossing.R',local=TRUE)
 source('fuzzy_crossing_tab.R',local=TRUE)
 source('node_perturbation_tab.R',local=TRUE)
 results <- read_results()
-current_findings <- 'WOS' %in% levels(results$Method)
 source('original_ui.R',local=TRUE)
 
 # One factor (unidimensional model): no factor correlation and no cross-loadings.
@@ -23,7 +22,7 @@ case_settings <- function(input) list(nfac=as.integer(input$nfac), nvar=as.integ
   ncross=if (input$nfac == '1') 0 else as.numeric(input$ncross),
   n=as.integer(input$n), seed=123L+as.integer(input$new_seed), type=input$datatype)
 case_example <- function(s, report_progress=function(detail) NULL) {
-  with(s, example_result(nfac, nvar, load, corf, ncross, n, seed, 'Sample',
+  with(s, example_result(nfac, nvar, load, corf, ncross, n, seed,
                          report_progress=report_progress, type=type))
 }
 # One R script that runs on its own (needs only EGAnet) and gives the example on screen: reproduce_example.R with
@@ -61,8 +60,6 @@ default_example <- function(tab, settings) {
 server <- function(input,output,session) {
   fuzzy_crossing_server(input,output,session)
   node_perturbation_server(input,output,session)
-  # The opening example is read from default_examples.rds (see
-  # make_default_examples.R); new examples are computed only on request.
   e <- eventReactive(input$new_seed, {
     settings <- case_settings(input)
     cached <- default_example('case', settings)
@@ -145,12 +142,12 @@ server <- function(input,output,session) {
   output$ega_scores <- renderUI({r<-e()$summary[e()$summary$Method=='EGA',]
     tagList(p('Number of communities:',r$Communities),
       omega_line(r$Omega),qorm_line('EGA'))})
-  output$plotFuzzyMod <- renderPlot(draw_estimated_cover('WOS'))
+  output$plotWOS <- renderPlot(draw_estimated_cover('WOS'))
   for(m in c('WalkOV','WOS')) local({method<-m
-    suffix<-switch(m, WalkOV='OverWalk', WOS='FuzzyMod')
+    suffix<-switch(m, WalkOV='OverWalk', WOS='WOS')
     output[[paste0('ncom',suffix)]]<-renderUI({r<-e()$summary[e()$summary$Method==method,]
       p('Number of communities:',r$Communities)})
-    output[[switch(m, WalkOV='OmegaWalkOver', WOS='OmegaFuzzyMod')]]<-renderUI({r<-e()$summary[e()$summary$Method==method,];tagList(omega_line(r$Omega),qorm_line(method))})
+    output[[switch(m, WalkOV='OmegaWalkOver', WOS='OmegaWOS')]]<-renderUI({r<-e()$summary[e()$summary$Method==method,];tagList(omega_line(r$Omega),qorm_line(method))})
   })
   output$downloadData<-downloadHandler(function() 'Simulated-data.csv',function(f) write.csv(e()$data,f,row.names=FALSE))
   output$downloadCorrelation<-downloadHandler(function() 'Correlation-matrix.csv',function(f) write.csv(e()$sample_correlation,f))
@@ -170,6 +167,8 @@ server <- function(input,output,session) {
     d
   })
   findings<-eventReactive(input$display_simu,{
+    req(input$outcomeSimu, input$nSimu, input$loadSimu, input$ncrossSimu,
+        input$nvarSimu, input$nfacSimu, input$corfSimu)
     d<-condition_results()
     list(data=d,metric=input$outcomeSimu,table=metric_summary(d,input$outcomeSimu,TRUE),
       curves=cumulative_findings(d,input$outcomeSimu))
@@ -206,13 +205,7 @@ server <- function(input,output,session) {
   output$downloadSimu<-downloadHandler(function() 'Simulation-condition.csv',function(f) write.csv(findings_export(findings()$data),f,row.names=FALSE))
   output$downloadSimugen<-downloadHandler(function() 'Simulation-all.csv',function(f) write.csv(findings_export(results),f,row.names=FALSE))
   output$downloadSimuCode<-downloadHandler(function() 'Simulation-code.zip',function(f) {
-    if (current_findings) {
-      zip::zipr(f,normalizePath(vapply(c('Simulation2.R','Qorm.R','Qorm.cpp','WOS.R'),model_dependency,character(1))))
-    } else {
-      zip::zipr(f,c('SimulationOverlapOSF-EGA-WalkOV-ScreenedCover.R','screened_cover_optimizer.R',
-                   'cover_modularity_metric.R','simulation_recovery.R','simulation_checkpoints.R',
-                   'simulation_exports.R'))
-    }
+    zip::zipr(f,normalizePath(vapply(c('Simulation2.R','Qorm.R','Qorm.cpp','WOS.R'),model_dependency,character(1))))
   })
 }
 shinyApp(ui,server)

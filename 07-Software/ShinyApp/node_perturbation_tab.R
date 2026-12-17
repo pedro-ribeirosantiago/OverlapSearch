@@ -25,7 +25,7 @@ original_modularity <- function(W, partition) {
 # EBICglasso partial-correlation network of a data set (EGAnet chooses Pearson
 # or polychoric correlations from the data, as in the simulations).
 ebicglasso_network <- function(data) {
-  W <- suppressMessages(EGAnet::network.estimation(data, model='glasso'))
+  W <- estimate_sample(data)$network
   diag(W) <- 0
   dimnames(W) <- list(colnames(data), colnames(data))
   W
@@ -46,8 +46,8 @@ node_perturbation_sample <- function(R, n, seed, type='Continuous', max_redraws=
 node_perturbation_example <- function(factors, items_per_factor, primary_loading,
                                       factor_correlation, overlap, secondary_loadings, seed) {
   validate(need(secondary_loadings %in% node_secondary_choices(factors, primary_loading, factor_correlation),
-    sprintf('This design is not possible: an item loading %.2f and %.2f on factors correlated %.2f has communality above 1.',
-            primary_loading, generator.cross, factor_correlation)))
+    sprintf('This design is not possible: an item loading %.2f and %.2f on factors correlated %.2f has communality above %.2f.',
+            primary_loading, generator.cross, factor_correlation, generator.max.communality)))
   set.seed(seed)
   with_overlap <- node_perturbation_population(factors, items_per_factor, primary_loading,
     factor_correlation, overlap)
@@ -222,8 +222,6 @@ np_examples <- function(s) {
 }
 
 node_perturbation_server <- function(input, output, session) {
-  # The opening example is read from default_examples.rds (see
-  # make_default_examples.R); new examples are computed only on request.
   examples <- eventReactive(input$np_generate, {
     req(input$np_items, input$np_overlap)
     settings <- np_settings(input)

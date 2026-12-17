@@ -1,3 +1,19 @@
+figure2_correlations <- c(0, .30, .60)
+figure2_panels <- list(
+  left = list(n_factors=2L, items_per_factor=6L, primary_loading=.55),
+  right = list(n_factors=2L, items_per_factor=6L, primary_loading=.40)
+)
+
+# Figure 2 uses unrounded belonging coefficients.
+figure2_modularity <- function() {
+  f <- CliquePercolation::FuzzyMod
+  steps <- as.list(body(f))
+  rounding <- which(vapply(steps, identical, logical(1), quote(indfac <- round(indfac, digits = 2))))
+  if (length(rounding) != 1L) stop("Check the rounding step in CliquePercolation::FuzzyMod.")
+  body(f) <- as.call(steps[-rounding])
+  f
+}
+
 # Largest secondary loading for which the cross-loading item's communality
 # (primary^2 + secondary^2 + 2 x correlation x primary x secondary) stays at or
 # below max_communality (1 = positive residual variance only).
@@ -39,8 +55,14 @@ fuzzy_population_model <- function(n_factors, items_per_factor, primary_loading,
 fuzzy_crossing_curves <- function(n_factors=2L, items_per_factor=4L, primary_loading=.50,
                                  factor_correlations=design.factor.correlations, secondary_max=.70,
                                  metric=c('Fuzzy modularity','Qorm'),
-                                 max_communality=generator.max.communality) {
+                                 max_communality=generator.max.communality, figure2=FALSE) {
   metric <- match.arg(metric)
+  if (figure2) {
+    factor_correlations <- figure2_correlations
+    max_communality <- 1
+  }
+  if (metric == 'Fuzzy modularity')
+    fuzzy_score <- if (figure2) figure2_modularity() else CliquePercolation::FuzzyMod
   tolerance <- 1e-10
   factor_correlations <- sort(unique(factor_correlations))
   grid <- sort(unique(c(seq(0,secondary_max,by=.002),secondary_max)))
@@ -58,7 +80,7 @@ fuzzy_crossing_curves <- function(n_factors=2L, items_per_factor=4L, primary_loa
       switched[[2]] <- overlap[[2]]
       if(metric=='Fuzzy modularity') {
         fm_names <- unname(abbreviate(rownames(model$network),minlength=3))
-        score <- function(assignment) as.numeric(CliquePercolation::FuzzyMod(
+        score <- function(assignment) as.numeric(fuzzy_score(
           graph=model$network,membership=lapply(assignment,function(group) fm_names[group]),abs=TRUE
         ))
       } else {
@@ -190,10 +212,10 @@ fuzzy_crossing_plot <- function(curves,tick_label_spacing=.025,show_preferences=
     ggplot2::scale_colour_manual(values=colours) +
     ggplot2::scale_linetype_manual(values=styles) +
     ggplot2::scale_x_continuous(limits=c(0,curves$secondary_max),breaks=x_ticks,labels=factor_labels,
-      sec.axis=ggplot2::dup_axis(name='Secondary network loading',breaks=x_ticks[top_indices],labels=network_labels)) +
+      sec.axis=ggplot2::dup_axis(name='Network cross-loading',breaks=x_ticks[top_indices],labels=network_labels)) +
     ggplot2::scale_y_continuous(labels=function(x) sprintf('%.3f',x)) +
-    ggplot2::labs(x='Secondary factor loading',
-                  y=if(curves$metric=='Fuzzy modularity') 'Qov \u0394' else 'Qorm \u0394',
+    ggplot2::labs(x='Factor cross-loading',
+                  y=if(curves$metric=='Fuzzy modularity') 'Fuzzy Modularity \u0394' else 'Qorm \u0394',
                   colour='Factor correlation',linetype='Factor correlation') +
     ggplot2::theme_bw(base_size=base_size*style_scale) +
     ggplot2::theme(panel.border=ggplot2::element_rect(colour='#26313A',fill=NA,linewidth=.65*style_scale),
