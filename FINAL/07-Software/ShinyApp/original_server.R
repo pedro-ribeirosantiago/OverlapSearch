@@ -203,7 +203,7 @@ server <- function(input,output,session) {
         subtitle=paste('Showing through iteration',cutoff))
   })
   # Both files have one row per method and replication, with the same columns.
-  output$downloadSimu<-downloadHandler(function() 'Simulation-condition.csv',function(f) write.csv(findings_export(condition_results()),f,row.names=FALSE))
+  output$downloadSimu<-downloadHandler(function() 'Simulation-condition.csv',function(f) write.csv(findings_export(findings()$data),f,row.names=FALSE))
   output$downloadSimugen<-downloadHandler(function() 'Simulation-all.csv',function(f) write.csv(findings_export(results),f,row.names=FALSE))
   output$downloadSimuCode<-downloadHandler(function() 'Simulation-code.zip',function(f) {
     if (current_findings) {

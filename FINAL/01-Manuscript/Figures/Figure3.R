@@ -30,8 +30,7 @@ message("Rendering ",target)
 library(ggplot2)
 
 results.dir <- file.path(here,"../../03-Simulation-Study-1")
-# The summary CSVs count a tie for the highest score as perfect even
-# when the tied covers disagree. Recompute both rows from the same scores.
+# Calculate both measures directly from the archived replication scores.
 scores <- local({
   study <- new.env()
   load(file.path(results.dir, "Simulation1.RData"), envir = study)

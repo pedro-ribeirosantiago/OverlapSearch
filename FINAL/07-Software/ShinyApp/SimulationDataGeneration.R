@@ -112,9 +112,20 @@ simulate.sample <- function(R, n, type = "Continuous") {
   if (type != "Continuous") {
     cuts <- if (type == "Dichotomous") .5 else c(.2, .4, .6, .8)
     marginal <- replicate(J, cuts, simplify = FALSE)
-    ordmat <- GenOrd::contord(marginal, R)
-    X <- as.data.frame(GenOrd::ordsample(n = n, marginal = marginal, Sigma = ordmat,
-                                         support = list(), Spearman = FALSE))
+    # GenOrd 2.1.0 tests as.integer(Inf) for the normal copula. Ignore
+    # only this contord warning and check both outputs for invalid values.
+    withCallingHandlers({
+      ordmat <- GenOrd::contord(marginal, R)
+      if (any(!is.finite(ordmat))) stop("Invalid discrete correlation matrix.")
+      X <- as.data.frame(GenOrd::ordsample(n = n, marginal = marginal, Sigma = ordmat,
+                                          support = list(), Spearman = FALSE))
+      if (any(!is.finite(as.matrix(X)))) stop("Invalid discrete sample.")
+    }, warning = function(w) {
+      if (identical(conditionMessage(w), "NAs introduced by coercion to integer range") &&
+          deparse1(conditionCall(w)[[1L]]) %in% c("contord", "GenOrd::contord")) {
+        invokeRestart("muffleWarning")
+      }
+    })
     colnames(X) <- colnames(R)
   }
   list(data = X, ordmat = ordmat)

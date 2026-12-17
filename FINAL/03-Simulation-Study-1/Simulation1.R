@@ -495,9 +495,9 @@ compare.assignments <- function(W, membership, primary, tolerance, edit.seed,
     OmegaNetworks = 1L,
     ORM_OmegaSum = omega[["ORM"]],
     FuzzyMod_OmegaSum = omega[["FuzzyMod"]],
-    # 1 if the true assignment has the highest score (including ties)
-    ORM_PerfectSum = as.numeric(true.scores[["ORM"]] >= best.scores[["ORM"]] - tolerance),
-    FuzzyMod_PerfectSum = as.numeric(true.scores[["FuzzyMod"]] >= best.scores[["FuzzyMod"]] - tolerance),
+    # Perfect recovery requires Omega = 1 after averaging across tied winners.
+    ORM_PerfectSum = as.numeric(omega[["ORM"]] == 1),
+    FuzzyMod_PerfectSum = as.numeric(omega[["FuzzyMod"]] == 1),
     ORM_PlantedScore = true.scores[["ORM"]],
     ORM_BestScore = best.scores[["ORM"]],
     FuzzyMod_PlantedScore = true.scores[["FuzzyMod"]],

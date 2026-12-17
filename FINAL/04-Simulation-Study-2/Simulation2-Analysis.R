@@ -9,8 +9,7 @@ here <- local({
   if (!length(hit)) stop("Run this file with Rscript or Source.")
   dirname(normalizePath(hit[1L], winslash="/"))
 })
-# Strict placement measures from the archived app run. This run is distinct
-# from the archived Omega analysis in Simulation2.RData. Do not pool them.
+# Shared Study 2 archive for summaries, the pooled ANOVA and Figures 4 and 5.
 archive <- Sys.getenv("STUDY2_DETAIL",file.path(here,"../07-Software/ShinyApp/study2_results.rds"))
 x <- if (grepl("[.]rds$",archive)) readRDS(archive) else read.csv(archive)
 measures <- c("Omega","StrictSensitivity","StrictSpecificity","AbsError","BiasError")

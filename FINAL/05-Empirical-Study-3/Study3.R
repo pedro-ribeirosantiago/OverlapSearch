@@ -10,6 +10,15 @@ here <- local({
   dirname(normalizePath(hit[1L], winslash="/"))
 })
 study3_dir <- here
+# Keep empirical inputs and generated results outside the manuscript archive.
+study3_local <- Sys.getenv("STUDY3_DIR", file.path(here, "..", "..", "Study3-Local"))
+data_dir <- file.path(study3_local, "Data")
+missing_files <- c("BigFive.zip", "Duek.csv")
+missing_files <- missing_files[!file.exists(file.path(data_dir, missing_files))]
+if (length(missing_files)) {
+  stop("Missing ", paste(missing_files, collapse = ", "), " in ", data_dir,
+       ". See FINAL/README.md for the sources and STUDY3_DIR setting.", call. = FALSE)
+}
 source(file.path(study3_dir,"../02-Algorithms/Qorm.R"),local=TRUE)
 source(file.path(study3_dir,"../02-Algorithms/WOS.R"),local=TRUE)
 walkov.cutoff <- .20
@@ -54,7 +63,7 @@ analyse <- function(net) {
 }
 
 # Big Five release. Zero denotes a missed response.
-big5_file <- unz(file.path(study3_dir, "Data/BigFive.zip"), "BIG5/data.csv")
+big5_file <- unz(file.path(data_dir, "BigFive.zip"), "BIG5/data.csv")
 big5_items <- paste0(rep(c("E", "N", "A", "C", "O"), each = 10L), 1:10)
 big5 <- read.delim(big5_file)[, big5_items]
 big5 <- big5[rowSums(big5 < 1 | big5 > 5 | is.na(big5)) == 0L, ]
@@ -76,7 +85,7 @@ names(ocd_labels) <- names(Rogers)
 stopifnot(setequal(names(ocd_labels), rownames(ocd_fit$network)))
 
 # Duek et al. (2021), combined PCL and PHQ-9 network from OSF 48m2t.
-duek_W <- as.matrix(read.csv(file.path(study3_dir, "Data/Duek.csv"),
+duek_W <- as.matrix(read.csv(file.path(data_dir, "Duek.csv"),
                             row.names = 1L, check.names = FALSE))
 stopifnot(isSymmetric(duek_W), all(diag(duek_W) == 0))
 
@@ -105,4 +114,4 @@ summary_table <- do.call(rbind, lapply(results, function(r) {
 print(summary_table, row.names = FALSE)
 
 if (!isTRUE(getOption("study3.figure.only")))
-  write.csv(summary_table, file.path(study3_dir, "Study3-Results.csv"), row.names=FALSE)
+  write.csv(summary_table, file.path(study3_local, "Study3-Results.csv"), row.names=FALSE)
