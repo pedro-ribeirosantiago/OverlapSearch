@@ -1,0 +1,33 @@
+bibentry(
+  bibtype = "Article",
+  header = "To cite the Overlap-Reward Modularity or the Walktrap-Guided Overlap Search, please use:",
+  title = "Development of the Walktrap-Guided Overlap Search for overlapping community detection in psychological networks: a Monte Carlo simulation study",
+  author = c(person("Pedro Henrique Ribeiro", "Santiago"), person("Alyssa", "Sawyer"),
+             person("Adrian", "Quintero"), person("Lisa", "Jamieson")),
+  journal = "PsyArXiv",
+  year = "2026",
+  textVersion = paste(
+    "Santiago, P. H. R., Sawyer, A., Quintero, A., & Jamieson, L. (2026).",
+    "Development of the Walktrap-Guided Overlap Search for overlapping community",
+    "detection in psychological networks: a Monte Carlo simulation study. PsyArXiv.")
+)
+
+bibentry(
+  bibtype = "Article",
+  header = "To cite the Walktrap with overlapping symptoms (Walk-Ov) algorithm, please use:",
+  title = "Comparing the Clique Percolation algorithm to other overlapping community detection algorithms in psychological networks: A Monte Carlo simulation study",
+  author = c(person("Pedro Henrique Ribeiro", "Santiago"), person("G. H.", "Soares"),
+             person("Adrian", "Quintero"), person("Lisa", "Jamieson")),
+  journal = "Behavior Research Methods",
+  year = "2024",
+  volume = "56",
+  number = "7",
+  pages = "7219--7240",
+  doi = "10.3758/s13428-024-02415-2",
+  textVersion = paste(
+    "Santiago, P. H. R., Soares, G. H., Quintero, A., & Jamieson, L. (2024).",
+    "Comparing the Clique Percolation algorithm to other overlapping community",
+    "detection algorithms in psychological networks: A Monte Carlo simulation",
+    "study. Behavior Research Methods, 56(7), 7219-7240.",
+    "https://doi.org/10.3758/s13428-024-02415-2")
+)

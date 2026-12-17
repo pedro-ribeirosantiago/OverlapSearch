@@ -24,6 +24,10 @@ write.csv(s4_phq$graph, file.path(data_dir, "Duek.csv"))
 
 Run [Study3.R](05-Empirical-Study-3/Study3.R) to save a new `Study3-Results.csv` alongside the `Data/` folder.
 
+## R package
+
+The [OverTools](07-Software/OverTools/) package implements the Overlap-Reward Modularity (`Qorm()`), the Walktrap-Guided Overlap Search (`WOS()`) and the Walktrap with overlapping symptoms (`WalkOv()`), and plots networks with overlapping communities (`plotOverlap()`). From the repository root, install it with `install.packages("07-Software/OverTools", repos = NULL, type = "source")` (Windows requires [Rtools](https://cran.r-project.org/bin/windows/Rtools/)).
+
 ## Shiny app
 
 From the repository root, run `shiny::runApp("07-Software/ShinyApp")`.
