@@ -156,8 +156,12 @@ draw_factor_model <- function(loadings, phi, cut=.20, colors='white') {
   text(x_item, y_item, items, cex=item_cex)
 }
 
+estimate_sample <- function(x) {
+  suppressMessages(EGAnet::EGA(x, model='glasso', algorithm='walktrap', plot.EGA=FALSE))
+}
+
 example_result <- function(nfac=2, nvar=4, loading=.70, rho=.50, overlap=.125,
-                           n=500, seed=123, mode='Sample',
+                           n=500, seed=123,
                            report_progress=function(detail) NULL, type='Continuous') {
   type <- match.arg(type, design.data.types)
   if (!feasible.design(loading, rho, overlap)) {
@@ -166,25 +170,15 @@ example_result <- function(nfac=2, nvar=4, loading=.70, rho=.50, overlap=.125,
                  loading, generator.cross, rho, overlap.communality(loading, rho), generator.max.communality), call.=FALSE)
   }
   report_progress('Estimating the network and detecting communities')
-  redraws <- 0L
-  if (mode == 'Sample') {
-    # An empty estimated network means the sample is simulated again.
-    drawn <- data.gen.nonempty(nvar, nfac, n, loading, overlap, generator.crosssd, rho, seed, type,
-      estimate=function(x) suppressMessages(EGAnet::EGA(x, model='glasso', algorithm='walktrap', plot.EGA=FALSE)))
-    d <- drawn$generated
-    ega <- drawn$fit
-    redraws <- drawn$redraws
-    W <- ega$network
-    wc <- ega$wc
-    nodes <- colnames(d[[1]])
-  } else {
-    d <- data.gen(nvar, nfac, n, loading, overlap, generator.crosssd, rho, seed, type)
-    nodes <- colnames(d[[1]])
-    W <- -cov2cor(solve(d[[6]]))
-    diag(W) <- 0
-    dimnames(W) <- list(nodes, nodes)
-    wc <- suppressMessages(EGAnet::community.detection(W, algorithm='walktrap'))
-  }
+  # An empty estimated network means the sample is simulated again.
+  drawn <- data.gen.nonempty(nvar, nfac, n, loading, overlap, generator.crosssd, rho, seed, type,
+    estimate=estimate_sample)
+  d <- drawn$generated
+  ega <- drawn$fit
+  redraws <- drawn$redraws
+  W <- ega$network
+  wc <- ega$wc
+  nodes <- colnames(d[[1]])
   diag(W) <- 0
   if (is.null(names(wc))) names(wc) <- nodes
   wc <- wc[nodes]
@@ -197,7 +191,7 @@ example_result <- function(nfac=2, nvar=4, loading=.70, rho=.50, overlap=.125,
   # WOS searches only when EGA's unidimensionality check (Louvain on the
   # zero-order correlation matrix) does not find the data unidimensional; the
   # population check uses the population correlation matrix with n = N.
-  unidimensional <- if (mode == 'Sample') wos_unidimensional(ega) else wos_unidimensional_matrix(d[[6]], n)
+  unidimensional <- wos_unidimensional(ega)
   covers <- list(WalkOV=tryCatch(walkov_cover(W, wc), error=identity),
                  WOS=tryCatch({cover <- if (unidimensional) list(rownames(W)) else optimize_orm_cover(rownames(W), reference, metric, W)
                                setNames(cover, seq_along(cover))}, error=identity),
@@ -235,7 +229,6 @@ draw_cover <- function(W, cover, layout, minimum=.02, colors=NULL) {
 }
 
 read_results <- function(path=Sys.getenv('STUDY2_RESULTS_CSV')) {
-  # The final Study 2 results, saved in the app's folder by make_study2_results.R.
   if (!nzchar(path)) path <- 'study2_results.rds'
   if (!file.exists(path)) stop('Study 2 results file not found: ', path)
   d <- if (grepl('[.]rds$', path)) readRDS(path) else read.csv(path, stringsAsFactors=FALSE)
@@ -243,17 +236,9 @@ read_results <- function(path=Sys.getenv('STUDY2_RESULTS_CSV')) {
   required <- c('counter','V','Method','Status','Value','Omega','StrictSensitivity','StrictSpecificity','BiasError','AbsError',
                 'datacat','priml','cross','itperfac','size','fc','cor')
   if (!all(required %in% names(d))) stop('Results file is missing required detailed-export columns.')
-  if ('ORM' %in% d$Method) {
-    d$Method[d$Method=='ORM'] <- 'WOS'
-    # The Top 20% bridge method is optional: older exports do not have it.
-    methods <- c('WOS','WalkOV',if ('Bridge20' %in% d$Method) 'Bridge20')
-    d$Qorm <- d$Value
-  } else {
-    # The bundled historical export mislabeled ScreenedCover as WalkTsung.
-    d$Method[d$Method=='WalkTsung'] <- 'ScreenedCover'
-    methods <- c('WalkOV','ScreenedCover')
-    d$CoverModularity <- d$Value
-  }
+  d$Method[d$Method=='ORM'] <- 'WOS'
+  methods <- c('WOS','WalkOV','Bridge20')
+  d$Qorm <- d$Value
   if (!all(methods %in% d$Method)) stop('Results file is missing a comparison method.')
   d <- d[d$Method %in% methods, ]
   d$Method <- factor(d$Method, levels=methods)
@@ -283,9 +268,9 @@ findings_outcomes <- c(Omega='Omega', Sensitivity='StrictSensitivity', Specifici
 findings_label <- function(metric) names(findings_outcomes)[match(metric, findings_outcomes)]
 
 # Names, colours and markers of the methods, as in the manuscript's Study 2 figures (Simulation2-Analysis.R).
-findings_methods <- c(WOS='WOS', WalkOV='Walk-Ov', Bridge20='Top 20% bridge', ScreenedCover='ScreenedCover')
-findings_colours <- c(WOS='#E45716', WalkOV='#527A18', Bridge20='#7B3FA0', ScreenedCover='#E45716')
-findings_shapes <- c(WOS=16, WalkOV=16, Bridge20=15, ScreenedCover=16)
+findings_methods <- c(WOS='WOS', WalkOV='Walk-Ov', Bridge20='Top 20% bridge')
+findings_colours <- c(WOS='#E45716', WalkOV='#527A18', Bridge20='#7B3FA0')
+findings_shapes <- c(WOS=16, WalkOV=16, Bridge20=15)
 
 # Results as downloaded: only the strict sensitivity and specificity, under the names the app shows.
 # Left out: key (counter and replication, used here to match the methods) and Value (a copy of Qorm).

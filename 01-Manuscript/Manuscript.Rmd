@@ -1,0 +1,510 @@
+---
+title: "Development of the Walktrap-Guided Overlap Search for overlapping community detection in psychological networks: a Monte Carlo simulation study"
+authors:
+  - name: Pedro Henrique Ribeiro Santiago
+    thanks: "The authors received no funding for this analysis. Correspondence concerning this article should be addressed to Pedro H Ribeiro Santiago, School of Dentistry, Adelaide University, Level 4, 50 Rundle Mall, Rundle Mall Plaza, Adelaide, South Australia 5000. Email: pedro.ribeirosantiago@adelaide.edu.au"
+    department: School of Dentistry
+    affiliation: Adelaide University
+    location: Adelaide, Australia
+    email: pedro.ribeirosantiago@adelaide.edu.au
+  - name: Alyssa Sawyer
+    department: School of Psychology
+    affiliation: Adelaide University
+    location: Adelaide, Australia
+    email: alyssa.sawyer@adelaide.edu.au
+  - name: Adrian Quintero
+    affiliation: BLEND Data Science
+    location: Bogotá, Colombia
+    email: adrianquintero987@hotmail.com
+  - name: Lisa Jamieson
+    department: School of Dentistry
+    affiliation: Adelaide University
+    location: Adelaide, Australia
+    email: lisa.jamieson@adelaide.edu.au
+date: "`r Sys.Date()`"
+abstract: |
+  In overlapping community detection in psychological networks, previous algorithms have used fuzzy modularity, which favours overlapping community assignments only when symptoms are almost equally associated with two communities, contrary to psychological theory and research indicating that overlapping symptoms are substantively, but not necessarily equally, associated with multiple psychopathologies. To address this gap, this study developed a new modularity extension, the Overlap-Reward Modularity ($Q_{\mathrm{ORM}}$), which provides a reward to the traditional modularity when nodes that are strongly associated with one or more secondary communities are considered overlapping, and an algorithm, the Walktrap-Guided Overlap Search (WOS), which intends to maximise $Q_{\mathrm{ORM}}$ from an initial Walktrap partitioning. In two simulation studies, their performance was evaluated according to: (1) number of factors (2 and 4); (2) number of variables per factor (4 and 8); (3) primary factor loading (0.40, 0.50, and 0.60); (4) factor correlations (0.00, 0.50, and 0.70); (5) proportion of variables with substantive cross-loadings (0.0%, 12.5% and 25.0%); (6) data types (continuous, ordinal, and binary) and (7) sample sizes (300, 500, 1,000 and 5,000). The $Q_{\mathrm{ORM}}$ and WOS structural recovery were evaluated with the Omega index, and the WOS was compared with the Walk-Ov algorithm and the Top 20% bridge strength centrality. The simulations indicated that the $Q_{\mathrm{ORM}}$ achieved in practice at least moderate (>0.65) structural recovery in reasonable sample sizes (n=500), and the WOS had comparable recovery to the Walk-Ov with higher specificity. Based on our findings, WOS is the recommended algorithm for identifying communities with overlapping symptoms in psychological networks.
+keywords:
+  - 'psychological networks; overlapping symptoms; cross-loadings; overlapping community detection; overlapping modularity;'
+bibliography: Manuscript.bib
+csl: apa.csl
+link-citations: true
+output:
+  bookdown::pdf_book:
+    base_format: rticles::arxiv_article
+    latex_engine: pdflatex
+    keep_tex: true
+    number_sections: false
+    toc: false
+knit: (function(inputFile, encoding){
+  rmarkdown::render(inputFile, encoding = encoding, output_file = "Manuscript.pdf")})
+header-includes:
+  - |
+    \renewcommand{\keywordname}{\textbf{Keywords:}}
+    \renewcommand{\bibliography}[1]{}
+    \renewcommand{\bibliographystyle}[1]{}
+    \usepackage{amsmath,amssymb,float,xcolor}
+    \renewcommand{\rmdefault}{ptm}
+    \fancyhead{}
+    \renewcommand{\headrulewidth}{0.4pt}
+    \fancyhead[L]{\normalfont\small WALKTRAP OVERLAP SEARCH}
+    \fancyhead[R]{\normalfont\small\thepage}
+    \fancyfoot{}
+    \definecolor{preprintred}{HTML}{AB1414}
+    \usepackage[singlelinecheck=false,font=small,labelfont=bf]{caption}
+    \makeatletter
+    \expandafter\providecommand\csname vcenter@\empty text\endcsname{\vcenter}
+    \makeatother
+    \floatplacement{figure}{H}
+    \raggedbottom
+    \setlength{\emergencystretch}{3em}
+    \makeatletter
+    \patchcmd{\@maketitle}{A Preprint}{\normalfont\color{preprintred}\parbox{0.90\linewidth}{\centering This manuscript is a preprint that has not yet undergone peer review.\\ We welcome any constructive feedback.}}{}{}
+    \makeatother
+    \newcommand{\beginsupplement}{%
+      \setcounter{figure}{0}\setcounter{table}{0}%
+      \renewcommand{\figurename}{Supplementary Figure}%
+      \renewcommand{\tablename}{Supplementary Table}%
+      \renewcommand{\theHfigure}{supp.\arabic{figure}}%
+      \renewcommand{\theHtable}{supp.\arabic{table}}}
+editor_options:
+  chunk_output_type: console
+---
+
+```{r setup, eval=TRUE, include=FALSE, warning=FALSE}
+knitr::opts_chunk$set(echo = FALSE, eval = FALSE, warning = FALSE, error = FALSE)
+options(scipen = 999)
+```
+
+\clearpage
+
+# Introduction
+
+In the last decade, the network theory of mental disorders has been exponentially used to conceptualise psychopathological processes, such as depression, anxiety, and post-traumatic stress disorder, but also non-psychopathological processes, such as personality, well-being, and self-esteem. The network theory postulates that behaviours, cognitions and emotions (for simplicity, referred to henceforth as behaviours or, more narrowly, symptoms) mutually causally reinforce each other and become self-sustaining [@borsboom2017]. Among the most commonly used statistical models to estimate psychological networks are *graphical models*, which represent *nodes* as variables and *edges* as relationships between variables, and model the *conditional (in)dependence* structure of the data. The use of graphical models is aligned with the causal nature of network theory [@huang2023; @santiago2025] since the unobservable *causal structure* of the psychological process(es) represented in the psychological network, which includes the causal effects established between all behaviours, determines the observed conditional (in)dependence structure of the data [such as the conditional dependence structure of cross-sectional data&#59; @ryan2022]. Importantly, in multivariate normal data, conditional (in)dependence can be measured with *Pearson’s partial correlation*, so one of the most used graphical models to investigate psychological networks (in cross-sectional data) is the Gaussian Graphical Model (GGM), in which nodes indicate variables and edges indicate *partial correlations* between variables after controlling for all other variables in the network [also referred to as partial correlation networks&#59; @epskamp2018].
+
+Another main postulate of network theory is that certain behaviours more strongly causally reinforce each other, clustering together and constituting *network communities* that represent psychological processes such as depression and anxiety [@christensen2020]. In partial correlation networks, these network communities can be identified using a method named Exploratory Graph Analysis (EGA), which implements community detection algorithms (such as the Walktrap or Louvain algorithms) to identify nodes that are strongly conditionally associated and cluster into communities [@golino2017]. The Walktrap algorithm is a *non-overlapping community detection algorithm* since each node can only be assigned to a single community and remains the most widely used algorithm in EGA due to simulation studies indicating that it achieves excellent performance in recovering network communities [@christensen2024group]. Because Walktrap is an agglomerative hierarchical algorithm, it produces a full sequence of nested community assignments, ranging from one community per node to a single community containing all nodes. The partition retained is the one that maximises *modularity*, which is the most widely used *measure* to evaluate the *quality* of a community assignment [@newman2004]. The modularity $Q$ is defined as:
+
+\begin{equation}
+Q = \frac{1}{2w}\sum_{i,j\in V}
+\left(w_{ij}-\frac{w_i w_j}{2w}\right)\delta(c_i,c_j)
+\label{eq:modularity-1}
+\end{equation}
+
+where *V* denotes the set of vertices (nodes), and *C* represents the set of communities defining a partition of the network. The term *$w_{ij}$* denotes the edge weight between nodes *i* and *j*, *$w_i$* represents the sum of all edge weights of node *i* (i.e., node strength), and *w* denotes the sum of all edge weights in the network. Each node is assigned exclusively to one community, such that the indicator function $c_{i}$ equals 1 if node *i* belongs to community *c* and 0 otherwise. Finally, $\delta(c_i,c_j)$ denotes the Kronecker delta function, which equals 1 if nodes *i* and *j* belong to the same community and 0 otherwise [@newman2004].
+
+Once the communities have been identified, another important measure in EGA is the (*revised*, omitted henceforth for simplicity) network loading, which indicates the node’s contribution to the emergence of a coherent dimension [@christensen2025]. The network loading $\eta_{ic}$ is defined as:
+
+\begin{equation}
+\eta_{ic} =
+\frac{v_i\begin{cases}
+\displaystyle\frac{p_c}{p_c-1}\sum_{j\in c}v_i v_j w_{ij}, & i\in c,\\[5pt]
+\displaystyle\sum_{j\in c}v_i v_j w_{ij}, & i\notin c
+\end{cases}}
+{\displaystyle\left[\sum_{k\in c}
+\left|\frac{p_c}{p_c-1}\sum_{j\in c}v_k v_j w_{kj}\right|
+\right]^{1/\log(\zeta p_c)}}
+\label{eq:modularity-2}
+\end{equation}
+
+where $p_{c}$ is the number of nodes assigned to community *c*, $w_{kj}$ is the edge weight of node *k* with node *j*, $v_{i}$, $v_{j}$, and $v_{k}$ are sign multipliers (taking values of -1 and 1) for the nodes *i*, *j*, and *k*, respectively, and $\zeta$ is a scaling factor [to adjust for the fact that partial correlations tend to shrink as the number of variables per factor increases, with a default value of 2&#59; @christensen2025]. In the current study, the *unrotated* network loading was implemented and, in terms of magnitude, values of 0.20, 0.35, and 0.50 were considered to indicate *small*, *moderate*, and *large* network loadings, respectively [@christensen2025]. Furthermore, the absolute sum of the network unstandardised cross-loadings [in their original, but not revised, formulation&#59; @christensen2021b] is equivalent to *bridge strength centrality*, a widely used measure defined as the sum of the absolute edge weights connecting a node to nodes assigned to other communities [@christensen2021; @jones2021]. Both bridge strength centrality and network cross-loadings are commonly used by psychological researchers to identify symptoms connected to more than one community in psychological networks [@santiago2024].
+
+More specifically, in psychological networks, an *overlapping node*, corresponding to an *overlapping symptom,* is conceptualised as a node that establishes *substantive* connections, such as partial correlations, with nodes from more than one community [@blanken2018; @christensen2025; @cramer2010; @santiago2024]. In terms of their psychological interpretation, overlapping symptoms are symptoms that are part of the clinical presentation of more than one psychopathology [or, more generally, behaviours that are constituent of more than one psychological process&#59; @blanken2018]. For example, sleep disturbances, fatigue, and concentration difficulties are overlapping symptoms of Major Depressive Disorder (MDD) and Generalised Anxiety Disorder (GAD) [@zbozinek2012]. More generally, a study that evaluated the Diagnostic and Statistical Manual of Mental Disorders, Fifth Edition (DSM-5), the most widely used diagnostic classification system for mental disorders, found that more than one-third (231 of 628; 36.8%) of distinct symptoms were included in the diagnostic criteria of more than one disorder, indicating the pervasiveness of symptom overlap in mental disorders [according to established diagnostic systems&#59; @forbes2024].
+
+# Statistical equivalence between network and factor models
+
+Another fundamental theoretical and methodological development in network theory is evidence of the statistical equivalence between certain latent variable and network models, particularly factor and network models [@golino2017; @vanbork2021]. Importantly, the *latent factor* (from a factor model) is statistically consistent with the *network community* from a network model when the data are generated from a factor model [but not when the data is generated from a network model&#59; @golino2017], indicating the “dimensionality” of psychological data [@christensen2020].
+
+Two fundamental consequences of this correspondence are that (at the population level) it is possible to calculate the partial correlations between two items $w_{ij}$ and an item’s network loading $\eta_{ic}$ directly from the parameters of a factor model (hereafter, we refer to these population quantities unless otherwise stated). More specifically, the factor model generates a *correlation matrix* $R_{R}$, calculated as $R_{R} = \Lambda\Phi\Lambda^{\top} + \Psi$, where $\Lambda$ contains the standardised factor loadings, $\Phi$ contains the factor correlations, and $\Psi$ contains the standardised residual variances. Based on the correlation matrix $R_{R}$ and the *inverse correlation matrix* $K = {R_{R}}^{- 1}$, the partial correlation $w_{ij}$ can be calculated as $w_{ij}$ = $- \frac{K_{ij}}{\sqrt{K_{ii}K_{jj}}}$ . Consequently, since the network loading $\eta_{ic}$ is calculated based on the partial correlations, in addition to the factor loadings $\Lambda,$ the factor correlations $\Phi$ also influence the values of the network loading $\eta_{ic}$ [@christensen2025].
+
+Given these correspondences, understanding the relationship between the factor cross-loading, the network cross-loading and the partial correlations established by an overlapping symptom has important implications for psychological theory. As an illustrative example, consider a factor model where variables X1, X2 and X3 load on Factor 1, variable X3 cross-loads on Factor 2, variables X4, X5, X6 load on Factor 2, and variables X7, X8, and X9 load on Factor 3, with correlated factors and uncorrelated residuals. Figure 1 (panel C) shows that, while holding all other factor loadings, factor cross-loadings, factor correlations and residual variances constant [so all other contributions to the variance of X3 remain fixed and only the contribution of Factor 2 increases&#59; @hallquist2021], increasing the factor cross-loading (and network cross-loading) leads to a monotonic increase in the *signed* partial correlation $w_{X3X4}$ between X3 and X4 (and, similarly, between X3 and the other items loading on Factor 2):
+
+```{=latex}
+\begin{minipage}{\linewidth}
+```
+
+```{r figone, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, out.width="100%", fig.pos="H", fig.cap="Relationship between factor cross-loading, network cross-loading and partial correlation established by an overlapping symptom. \\textit{Note.} Each row shows the factor model (panels A and D), the Gaussian Graphical Model (panels B and E), and the line plot indicating the partial correlation $w_{X3X4}$ between X3 and X4 as a function of the factor cross-loading of X3 on F2 (panels C and F). In panels C and F, the bottom x-axis indicates the value of the standardised factor cross-loading, while the top x-axis indicates the value of the standardised network cross-loading. In the line plot, negative partial correlations are displayed in red and positive partial correlations are displayed in blue. The dashed lines indicate the cross-loading shown in the factor model (panels A and D) and the respective partial correlation $w_{X3X4}$ shown in the network model (panels B and E), highlighted with the ``Network'' label. The dashed lines can also indicate that the value of the partial correlation $w_{X3X4}$ is zero."}
+knitr::include_graphics("Figures/Figure1.png")
+```
+
+\small
+
+```{=latex}
+\end{minipage}
+```
+
+Importantly, in certain factor models (Figure 1, Panel F), the initial partial correlation between X3 and X4 was negative, even considering that all factor correlations and loadings were positive and that the factor cross-loading of X3 on Factor 2 was in practice zero (Figure 1, Panel D), so increasing the factor cross-loading led to “sign reversal” of the partial correlation $w_{X3X4}$. That is, in this case, increasing the factor cross-loading (and the network cross-loading) turns the negative partial correlations into a zero partial correlation and then into a positive partial correlation. Negative partial correlations (in this case, between X3 and X4 when the factor cross-loading is zero) in psychological networks are common (even when all items have the same valence), usually occurring due to conditioning on (underlying) common effects [@epskamp2018]. Overall, the monotonic relationship between the factor cross-loading, network cross-loading and the partial correlation provides a mathematical justification for the initial intuition that factor cross-loadings can be used to identify overlapping symptoms [@mcwilliams2019; @santiago2024].
+
+# Overlapping symptoms, comorbidity and psychological measurement
+
+Another fundamental role of overlapping symptoms in psychological networks is to help conceptualise and define comorbidity between psychopathologies, which is commonly high [approximately 45% of individuals with a 12-month mental disorder met criteria for two or more disorders&#59; @kessler2005]. More formally, comorbidity between two psychopathologies can be understood as the *correlation* between two network communities, manifested in weak and relatively uniform edges (and network cross-loadings) across several symptoms, *and* as *overlapping symptoms*, manifested in strong edges (and network cross-loadings) of individual symptoms [@christensen2025; @cramer2010]. That is, comorbidity frequently occurs when there are symptoms that “are connected with one [mental disorder or] another, and comorbidity arises only through connections between overlapping symptoms” [@cramer2010, p. 10].
+
+As such, it’s possible to *theoretically* distinguish between *overlapping symptoms*, which belong to two or more communities and establish strong conditional associations (and network cross-loadings) with symptoms from these communities, and *bridging symptoms,* which belong to one network community and establish relatively weak and uniform conditional associations (and network cross-loadings) with symptoms from other communities [@christensen2025; @jones2021group; @santiago2024]. Importantly, despite this *theoretical* distinction between bridging and overlapping symptoms [this terminology, however, has been used inconsistently and interchangeably in the field&#59; @jones2021group; @santiago2024], the magnitude of the conditional associations (and, correspondingly, the network cross-loading) established between a symptom and other communities exists on a continuum, and there is no real-world threshold that can distinguish a bridging from an overlapping symptom [@christensen2025].
+
+The impossibility of establishing such a real-world threshold, however, does not preclude using empirically and theoretically informed thresholds to distinguish bridging from overlapping symptoms, since this distinction is likely substantive and clinically meaningful [@stromeyer2015]. For example, a study involving 3,155 adults aged 16 to 87 years in Kuwait, which compared individuals meeting DSM-IV-TR criteria for MDD and/or GAD, showed that the (marginal) prevalence of the non-overlapping symptom (according to the DSM-V) of anhedonia was 6.6% among those diagnosed with GAD only, compared with 67.9% among those diagnosed with MDD only. On the other hand, the prevalence of the overlapping symptom of sleep disturbance (according to the DSM-V) was 24.2% among those diagnosed with GAD only and 67.9% among those with MDD only [@ohaeri2012]. As another example, in a network analysis conducted among 325 older Chinese adults aged 60 to 97 years, the non-overlapping symptom of anhedonia had weaker (conditional) partial correlations (bridge centrality = 0.07) between MDD and GAD, while the overlapping symptom of sleep disturbances had stronger partial correlations (bridge centrality = 0.21) between MDD and GAD [@yang2022]. These are two example studies that provide evidence of differences between overlapping symptoms and symptoms that are only weakly (marginally or conditionally) associated with another mental disorder (i.e., “bridging”), both in terms of symptom prevalence and association strength. Importantly, since the majority of non-overlapping symptoms establish some weak (factor or network) cross-loadings with other psychological processes [@marsh2014], we believe a non-zero (instead of substantive) connection with another psychological process should not be used as a criterion to indicate that a symptom is overlapping.
+
+Furthermore, in the factor analytical literature, which is relevant here due to the correspondence between factor and network cross-loadings [@christensen2021b], psychological researchers commonly use empirically informed criteria to distinguish between *substantive* and *non-substantive* factor cross-loadings, primarily based on the *proportion of variance explained* [@costello2005]. For instance, Watkins [-@watkins2018] argues that a standardised factor loading of 0.40 should be considered substantive because it corresponds to 16% of the item variance explained by the factor (when factors are uncorrelated). That is, a cross-loading should only be considered substantive when a meaningful proportion of the item variance is explained by the factor [@watkins2018]. Accordingly, the absolute standardised factor loadings of 0.30 and 0.40 are among the most used thresholds for identifying substantive factor cross-loadings in psychological research [@howard2023].
+
+Historically, the reason that items with substantive factor cross-loadings were considered problematic (and removed from psychological instruments) is that, in a reflective measurement model, the unobservable factor is postulated to cause item scores [through the *response process* and statistically modelled with an *item response function*&#59; @borsboom2022; @borsboom2004]. As such, the substantive factor cross-loading indicates that item scores were caused by two (or more) factors, so it’s impossible to know whether a high item score is due to higher values on one factor and/or another [@knekta2019]. For example, in the case of an item measuring “concentration difficulties” that has a substantive primary factor loading on an MDD factor and a substantive secondary factor loading on a GAD factor, it’s impossible to know whether high scores on this item are due to higher levels of MDD, higher levels of GAD, or both. As such, their summation with other items to create an MDD subscale score is problematic [given that, in a reflective measurement model, measuring the construct with a sum score is of primary interest&#59; @borsboom2003; @santiago2026; @vanbork2024], since the high item score may be only due to high levels of GAD (and not MDD), and would artificially inflate the MDD subscale score when summed with the other MDD items [@knekta2019]. Nonetheless, even in a reflective measurement model, researchers such as Marsh et al. (2014, p. 88) already argued that items are *expected* to have cross-loadings since “many clinical symptoms of psychological disorders can be associated with multiple diagnostic categories: either as symptoms or as associated characteristics”, leading to the development of statistical methods that accommodate these cross-loadings such as Exploratory Structural Equation Modelling (ESEM).
+
+On the other hand, in the network measurement model [where items measure behaviours that mutually causally reinforce each other&#59; @christensen2020], items with network cross-loadings constitute overlapping symptoms that are indispensable constituents of the psychological network and should be retained [@santiago2024] and their removal leads to *omitted variable bias* [@neal2023]. In the network measurement model, since the item score is caused by a single behaviour (and measurement error) and not by unobservable factors, there are no concerns (present in reflective measurement models) that the score of an item with a cross-loading will be simultaneously influenced by two unobservable factors and constitute a poor measure of each [@santiago2024]. This is because, in psychological networks, the relationship between items and the construct is *mereological*, so the construct is constituted by the behaviours included in the network [rather than the construct being a common cause of these behaviours&#59; @marsman2018]. As such, the sum score is a measure of the *current (macro) state* of the network, representing the number of “active” symptoms and indicating *symptom severity* [@vanbork2024]. More specifically, for each network community, the subscale score indicates the current state of the psychological process measured in that community [@christensen2020; @santiago2024; @vanbork2024]. For these reasons, we argue that the item scores of overlapping symptoms can be summed independently using unweighted or, arguably preferably, weighted summation (for example, weighted by network cross-loadings) with other items from the communities they belong to in the calculation of subscale scores [@christensen2021b; @vanbork2024]. For instance, in the case of the item “sleep disturbances”, which is an overlapping symptom of MDD and GAD [@vanloo2015], we argued that it could be summed as part of the MDD subscale score, since sleep disturbances contribute to the current state of MDD, and *also* as part of the GAD subscale score, since sleep disturbances also contribute to the current state of GAD. This is already the common practice in diagnostic systems, such as the DSM-5, where overlapping symptoms count toward multiple diagnoses [@vanloo2015]. As such, in addition to clinical implications, identifying overlapping symptoms also has implications for questionnaire scoring, and how to score overlapping symptoms is an area of future research [@vanbork2024].
+
+# Overlapping community detection in psychological networks
+
+In psychological networks, recent studies have also started to investigate the performance of *overlapping community detection algorithms*, such as the Clique Percolation algorithm, in which nodes can be assigned to more than one community [@blanken2018; @cramer2010; @santiago2024]. To evaluate the community assignment from overlapping community detection algorithms, where certain nodes are considered overlapping across multiple communities, the traditional modularity $Q$ cannot be used, given that the term $\delta_{ci}$ requires a node *i* to belong only to one community (Equation 1). To address this limitation, Chen et al. [-@chen2010] proposed an extension of the traditional modularity $Q$, referred to as fuzzy modularity $Q_{ov}$. In fuzzy modularity $Q_{ov}$, a node *i* can belong to more than one community and the term $\delta_{ci}$ is substituted by the “belonging coefficient” $\alpha_{ci}$ [@chen2010]:
+
+\begin{equation}
+\alpha_{ci} =
+\frac{\displaystyle\sum_{k\in c} w_{ik}}
+{\displaystyle\sum_{c'\in C_i}\sum_{k\in c'}w_{ik}}
+\label{eq:modularity-3}
+\end{equation}
+
+where $C_{i}$ is the set of communities to which node *i* is assigned, and $c'$ indicates each community in $C_{i}$. The “belonging coefficient” ranges from 0 to 1 and indicates the contribution of the node to each community it belongs to. More formally, the fuzzy modularity is defined as follows [@chen2010]:
+
+\begin{equation}
+Q_{ov} = \frac{1}{2w}\sum_{c\in C}\sum_{i,j\in V}
+\left(w_{ij}-\frac{w_i w_j}{2w}\right)\alpha_{ci}\alpha_{cj}
+\label{eq:modularity-4}
+\end{equation}
+
+In psychological networks, fuzzy modularity has been used to inform overlapping community detection algorithms, such as to inform community assignment according to the Clique Percolation algorithm [i.e., CPMod&#59; @santiago2024]. Despite its use, research in network science has raised criticism regarding fuzzy modularity, indicating that it can fail to identify overlapping nodes in practice [@tsung2020]. One main reason is that, for fuzzy modularity to consider a node overlapping and favour an overlapping community assignment, the node must, in practice, be almost *equally strongly associated* with the two communities [@santiago2024]. This property is undesirable for psychological networks for two reasons. Firstly, fuzzy modularity will favour a non-overlapping community assignment when symptoms are *substantively but not equally* associated with two communities. This is inconsistent with how overlapping symptoms have traditionally been conceptualised in psychology, where a symptom is considered overlapping when it is *substantively* (but not necessarily *equally*) associated with two psychological processes [@comer2012]. For example, the overlapping symptom of fatigue is substantively but unequally (marginally) associated with MDD and GAD, with a prevalence of 53.8% among individuals diagnosed with MDD only and 17.4% among individuals diagnosed with GAD only [@ohaeri2012]. Secondly, in cases where fuzzy modularity favours an overlapping assignment, when the node association with the secondary community markedly increases, fuzzy modularity can start favouring a non-overlapping assignment instead, where the secondary community becomes the primary community. This occurs since, in the fuzzy modularity formula, the belonging coefficients are normalised to sum to 1 (so an increased belonging to the secondary community diminishes the belonging to the first community), producing counterintuitive behaviour since, from a clinical perspective, we would expect that an increased contribution of a symptom to a secondary psychopathology (when the contribution to the primary psychopathology is already substantive) would provide *further* evidence that the symptom is overlapping [@comer2012].
+
+To showcase these limitations (Figure 2), consider a two-factor model with six variables per factor and primary loadings of 0.550 (left panel) or 0.400 (right panel), one item with cross-loadings and all other items with zero cross-loadings. Focusing on the one item with a cross-loading, Figure 2 illustrates (right panel) how fuzzy modularity favours a non-overlapping or overlapping assignment as the size of the factor (and also network) cross-loading increases, for three factor-correlation sizes (0.00, 0.30, 0.60).
+
+```{=latex}
+\begin{minipage}{\linewidth}
+```
+
+```{r figtwo, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, out.width="100%", fig.pos="H", fig.cap="Fuzzy modularity preference for non-overlapping or overlapping assignments across factor cross-loading magnitudes of a single variable. \\textit{Note.} The bottom x-axis indicates the magnitude of the factor cross-loading. The top x-axis indicates the magnitude of the network cross-loadings, coloured according to the factor correlation. The y-axis indicates the difference in fuzzy modularity between the overlapping assignment and the best of the two non-overlapping assignments. The horizontal dashed line marks equal fuzzy modularity scores, with values above zero favouring an overlapping assignment and values below or equal to zero favouring a non-overlapping assignment. The coloured vertical dashed lines indicate the factor and network cross-loadings at which this preference changes. Population partial correlation networks were generated from two factors with six items per factor, one factor cross-loading and factor correlations of 0.00, 0.30, and 0.60 (indicated by the blue, orange and green colours, respectively), and uncorrelated residuals. Primary factor loadings were 0.550 in the left panel and 0.400 in the right panel."}
+knitr::include_graphics("Figures/Figure2.png")
+```
+
+\small
+
+```{=latex}
+\end{minipage}
+```
+
+Figure 2 (left panel) shows that, when the primary factor loadings are 0.550 and the factor correlation is 0.30, according to fuzzy modularity, the item would only be considered overlapping when the factor cross-loading is above 0.504. The magnitude of 0.504 is much higher than values that are traditionally considered to indicate substantive factor cross-loadings, such as 0.320 [@costello2005] or 0.400 [@watkins2018]. Furthermore, Figure 2 (right panel) also shows that, when the primary factor loadings are 0.400 and the factor correlation is 0.30, the item would be considered overlapping when the factor cross-loading was above 0.370 but would *no longer be considered overlapping* when the factor cross-loading was above or equal to 0.623.
+
+# Development of the Overlap-Reward Modularity
+
+To address this limitation with fuzzy modularity $Q_{ov}$, we propose the Overlap-Reward Modularity ($Q_{\mathrm{ORM}}$), which is calculated based only on the network edge weights:
+
+\begin{equation}
+Q_{\mathrm{ORM}} = Q_p + R_{over}
+\label{eq:modularity-5}
+\end{equation}
+
+where $Q_{p}$ is the traditional modularity $Q$ computed from the *primary community assignments*. The intuition behind the $Q_{\mathrm{ORM}}$ is that the modularity $Q_{p}$ is used to identify community assignments containing nodes with stronger edges within (rather than between) communities, and the $R_{over}$ is a reward given when nodes that are strongly (conditionally) associated with one or more secondary communities are considered overlapping in the community assignment. In terms of *primary community assignments*, let *P* denote the primary community assignment, so a community *c* is considered to be node *i*’s primary community $p_{i}$ when *c* is the community that node *i* provides the most node-specific modularity contribution to among the communities $C_{i}$ to which node *i* belongs: $p_{i} = \underset{c \in C_{i}}{\operatorname{arg\,max}}{\sum_{j \in c,\ j \neq i}^{}\left( \left| w_{ij} \right| - \frac{w_{i}w_{j}}{(2w)} \right)}$. Importantly, for non-overlapping nodes, since they belong to a single community *c*, they are automatically assigned to community *c* by the operator as their primary community $p_{i}$.
+
+Then, $R_{over}$ is the reward for overlapping nodes, defined as:
+
+\begin{equation}
+R_{over} = \frac{\lambda}{2J}
+\left[\sum_{i\in\mathcal{O}}\sum_{h\in C_i\setminus\{p_i\}}
+\left(\eta'_{ih}-\tau-\varepsilon_{ih}\right)-\mu\right]
+\label{eq:modularity-6}
+\end{equation}
+
+where *J* is the number of nodes, $\mathcal{O} = \{i : |C_i| > 1\}$ is the set of overlapping nodes under the community assignment $C$, and $C_i \setminus \{p_i\}$ is the set of secondary communities to which node *i* belongs. Firstly, the term $\lambda$ is named the *reward contribution*, which intuitively determines the importance of the overlap reward contribution to $Q_{\mathrm{ORM}}$ relative to the primary community assignment $Q_{p}$, and has a value of 4 (defined in a pilot that evaluated the same simulated conditions as in Simulation Study 1 but using 10 replications instead of 100).
+
+The next term in $R_{over}$ is the *overlapping-as-member loading* $\eta_{ih}^{'}$. For a node *i* and a secondary community $h \in C_{i} \setminus \left\{ p_{i} \right\}$, let $P^{(i \rightarrow h)}$ be the community assignment obtained from *P* by moving node *i* from $p_{i}$ to community *h,* while keeping all other primary memberships unchanged. Let $\widetilde{h} = h \cup \left\{ i \right\}$ denote community *h* in $P^{(i\rightarrow h)}$. The *overlapping-as-member loading* $\eta'_{ih}$ is the network loading (Eq. 2) of node *i* on $\widetilde{h}$ in $P^{(i \rightarrow h)}$. When computing the *overlapping-as-member loading* $\eta_{ih}^{'}$, two differences from the network loading $\eta_{ih}$ are that the absolute value of the unstandardised network loading is used, and the denominator has a floor of 1 in the radicand to avoid cross-loading inflation, for example, in the case of a two-node community with a very small edge weight between them (the floor is also applied for the network loadings in the *expected leakage* and *misplacement* terms):
+
+\begin{equation}
+\eta'_{ih} =
+\frac{\displaystyle\left|\frac{\widetilde p_h}{\widetilde p_h-1}
+\sum_{j\in\widetilde h}v_i v_j w_{ij}\right|}
+{\displaystyle\left[\max\left\{1,\sum_{k\in\widetilde h}
+\left|\frac{\widetilde p_h}{\widetilde p_h-1}
+\sum_{j\in\widetilde h} v_k v_j w_{kj}\right|\right\}\right]^{1/\ln(\zeta\widetilde p_h)}}
+\label{eq:modularity-7}
+\end{equation}
+
+The intuition behind the *overlapping-as-member loading* $\eta_{ih}^{'}$ is that it quantifies how strongly node *i* would load on a secondary community *h* if it were assigned exclusively to that community as a non-overlapping node. An overlapping symptom is therefore expected to be a plausible member of more than one community, regardless of which community is designated as its primary community.
+
+The next term $\tau$ is the *overlap penalty*, which intuitively controls how strongly a node must load on a secondary community (as quantified with the *overlapping-as-member loading* $\eta_{ih}^{'}$) for an overlapping assignment to be rewarded. The *overlap penalty* has a value of 0.246, corresponding to the median network loading obtained in the same pilot study for a factor cross-loading of 0.32, which was considered the *lower bound* for a substantive factor cross-loading [@costello2005]. The subsequent term is the *expected leakage* $\varepsilon_{ih}$ from node *i* to community *h*. The rationale for including the *expected leakage* $\varepsilon_{ih}$ is that a node belonging to community *g* may exhibit a non-zero network cross-loading on community *h* due to general connectivity between the two communities, even when the node belongs exclusively to community *g*. In networks generated from factor models, such between-community connectivity may arise from correlations between the corresponding factors, even in the absence of substantive factor cross-loadings [@christensen2025]. As such, the *expected leakage* $\varepsilon_{ih}$ intends to remove this influence through:
+
+\begin{equation}
+\varepsilon_{ih} =
+\sum_{g\in C_i\setminus\{h\}}|\eta_{ig}|
+\left(\frac{\sum_{j\in\mathcal N_g}|\eta_{jh}|}
+{\sum_{j\in\mathcal N_g}|\eta_{jg}|}\right)
+\label{eq:modularity-8}
+\end{equation}
+
+where $C_{i} \setminus \left\{ h \right\}$ denotes the set of communities to which node *i* belongs, excluding community *h* and including its primary community $p_{i}$, and $\mathcal{N}_{g}$ are the non-overlapping nodes assigned to community *g*. In summary, the *expected leakage* $\varepsilon_{ih}$ is the (absolute, omitted henceforth for simplicity) network loading of item *i* on each community *g* multiplied by the average network cross-loading of the non-overlapping nodes of community *g* to community *h* and divided by the average network loading of the non-overlapping nodes of community *g*. Intuitively, the expected leakage $\varepsilon_{ih}$ estimates how strongly node *i* would be expected to load on community *h* solely because of the associations between community *h* and the other communities to which node *i* belongs.
+
+The next term $\mu$ is the *misplacement penalty*. Because the standardisation of the network loading depends on the community assignment, reassigning nodes from one community to another can reduce the internal connectivity of the original community, potentially inflating the *overlapping-as-member loading* $\eta_{ih}^{'}$ and, consequently, the overlap reward term $R_{over}$. The *misplacement penalty* counteracts this incentive by penalising community assignments in which a non-overlapping node *j* exhibits a stronger absolute network loading on another community *c* than on its assigned primary community $p_{j}$:
+
+\begin{equation}
+\mu =
+\begin{cases}
+\displaystyle\sum_{j\in V\setminus\mathcal O}
+\max\left\{0,\max_{c\ne p_j}\left(|\eta_{jc}|-|\eta_{jp_j}|\right)\right\},
+& \text{if }|\mathcal O|>0,\\[6pt]
+0, & \text{otherwise.}
+\end{cases}
+\label{eq:modularity-9}
+\end{equation}
+
+Intuitively, the *misplacement penalty* $\mu$ discourages the reassignment of non-overlapping nodes to communities with which they are less strongly associated solely to increase the overlap reward. The $Q_{\mathrm{ORM}}$ can be considered an extension of traditional modularity $Q$ since, in the case of a non-overlapping assignment, the value of $Q_{\mathrm{ORM}}$ reduces to the traditional modularity $Q$. As such, $Q_{\mathrm{ORM}}$ can be used to directly compare non-overlapping and overlapping community assignments. A step-by-step explanation of the $Q_{\mathrm{ORM}}$ calculation in an example network is provided in Supplementary Note 1.
+
+# Development of the Walktrap-Guided Overlap Search algorithm
+
+Despite the interesting theoretical properties of $Q_{\mathrm{ORM}}$, it’s also necessary to develop an algorithm with the goal of maximising $Q_{\mathrm{ORM}}$ that can accurately recover non-overlapping and overlapping community partitioning from *empirical data*, which are affected by sampling error and estimation biases [e.g., shrinkage bias due to regularisation&#59; @epskamp2018]. As such, we developed the Walktrap-Guided Overlap Search (WOS) algorithm. Considering the accuracy of the Walktrap algorithm in detecting non-overlapping community assignments in psychological data [@brusco2023], we implement non-overlapping community detection with the Walktrap algorithm as the first step of the WOS algorithm. Prior to community detection with the Walktrap algorithm, a unidimensionality check was conducted by applying the Louvain algorithm to the zero-order correlation matrix [@christensen2024]. If unidimensionality was not detected, similar to other overlapping community detection algorithms that expand an initial set of non-overlapping communities [@lee2010; @whang2013], the WOS algorithm searches for the community assignment that maximises $Q_{\mathrm{ORM}}$ with a *variable neighbourhood search*, an optimisation strategy that systematically explores different types of changes to the current community assignment (i.e., different neighbourhoods) to identify better solutions and avoid becoming trapped in a local optimum [@hansen2001].
+
+The variable neighbourhood search alternates between two phases: a greedy local modularity search phase (that only accepts *increases* in $Q_{\mathrm{ORM}}$) and a random perturbation phase (which also temporarily accepts *decreases* in $Q_{\mathrm{ORM}}$). In the greedy local modularity search phase, the WOS systematically explores three neighbourhoods of the current community assignment in the following order: (1) adding a node to an additional community or removing an overlapping node from one of its current communities; (2) replacing one of a node’s existing community memberships with membership in another community, while retaining any other memberships; and (3) splitting one community into two or merging two communities. To split a community, the WOS first identifies the pair of nodes with the smallest signed difference between their observed and expected absolute edge weights ($\frac{w_i w_j}{2w}$) , and assigns each node to a separate community. The remaining nodes are then assigned sequentially to the community for which the sum of these signed differences between the node and the current members of the community is largest. In the merging procedure, two communities are merged. As soon as a neighbourhood contains an assignment that increases $Q_{\mathrm{ORM}}$, the WOS selects the assignment in that neighbourhood with the highest increase and starts again until no further improvement is made. Because a greedy local modularity search can stop at a local, rather than global, optimum [@good2010], the WOS then randomly modifies the best assignment found with at least 2 random changes of membership, by adding a node to an additional community or removing an overlapping node from one of its current communities, and repeats the greedy local modularity search from the modified assignment. If the random modification finds a higher $Q_{\mathrm{ORM}}$ after the greedy local modularity search, the new assignment is kept, and *2* random changes are made again. If a higher $Q_{\mathrm{ORM}}$ was not found, the number of random changes increases by one. The search stops when the number of random changes exceeds 4 or when $Q_{\mathrm{ORM}}$ has been evaluated for 2,500 candidate community assignments across both the greedy local search and random perturbation phases, whichever occurs first.
+
+Finally, because the splitting procedure employed during the greedy local modularity search relies on a fast heuristic that may overlook more favourable bipartitions, once the variable neighbourhood search is completed, the WOS also implements a complementary *split-and-search* approach. In the *split-and-search* approach, for each community containing 4 to 12 nodes, the WOS evaluates all possible bipartitions in which each resulting community contains at least two nodes. The bipartition yielding the highest contribution to traditional modularity $Q$ (i.e., the sum of the differences between the observed and expected edge weights within the two resulting communities) is selected, and the variable neighbourhood search is conducted again from the resulting community assignment. The new assignment is retained if it increases $Q_{\mathrm{ORM}}$, and the procedure is repeated until no further improvement in $Q_{\mathrm{ORM}}$ is obtained. The main parameter of the WOS algorithm is the maximum number of communities per item, set to 3 in this study. The pseudocode for the WOS algorithm is displayed in Supplementary Note 2.
+
+# The current study
+
+The current study is divided into three studies. In the first study, despite its promising theoretical properties, we conducted a simulation study to evaluate whether the $Q_{\mathrm{ORM}}$ can serve as a valid *measure* for assessing the quality of overlapping and non-overlapping community assignments in *population* and *sample* network models generated from population factor models [more specifically, sample network models were estimated from data generated from population factor models&#59; @brusco2023; @newman2004]. This evaluation is essential since using a measure such as $Q_{\mathrm{ORM}}$ to develop algorithms to maximise $Q_{\mathrm{ORM}}$ or compare community assignments is only justified if the metric accurately distinguishes between overlapping and non-overlapping community assignments (theoretically in the *population* and practically in the *sample*) by assigning higher values to the true community assignment (which, in the simulation study, is known). In the second study, we conducted a simulation study to investigate whether the WOS algorithm we propose can accurately identify the latent factors (i.e., communities) and variables with substantive factor cross-loadings (i.e., overlapping symptoms) in simulated data generated from factor models. In the third study, we applied the WOS algorithm to evaluate three publicly available networks (i.e., weights made publicly available) or empirical datasets, with questionnaire responses to the 50-item International Personality Item Pool (IPIP) Big-Five Factor Markers [@goldberg1992], the 17-item PTSD Checklist and the 9-item Patient Health Questionnaire (PHQ-9) [@duek2021], and the 16-item Quick Inventory of Depressive Symptomatology – Self-Report (QIDS-SR) and the 10-item Yale–Brown Obsessive Compulsive Scale – Self-Report (Y-BOCS-SR) [@mcnally2017]. Finally, we developed a Shiny app (<https://pedroribeirosantiago.shinyapps.io/overlapmodularity>) to illustrate the findings from the current study, and the modularity extension $Q_{\mathrm{ORM}}$ and the WOS algorithm are implemented in the R package OverTools.
+
+# Transparency and openness
+
+All code used to generate plots, simulations, and empirical analysis, along with the simulation data, are publicly available on GitHub (<https://github.com/pedro-ribeirosantiago/OverlapSearch>).
+
+# Study 1
+
+## Methods
+
+Across all studies (Studies 1, 2, and 3), the statistical analysis was conducted with R software [version 4.5.3&#59; @rcoreteam2026], and R packages EGAnet [@golino2026] and GenOrd [@barbiero2026]. Generative Artificial Intelligence (AI) tools (ChatGPT 6.2 Sol, OpenAI, and Claude Opus 5.5, Anthropic) were used to assist with literature search, developing algorithmic ideas, and programming the analysis code. All writing and code were reviewed and verified by the authors, who take full responsibility for the analyses and results.
+
+In the first step of this simulation study, we used population factor models to simulate population network models. Based on the simulation conditions of Santiago et al. [-@santiago2024], we varied the type of data (continuous, ordinal, and dichotomous), number of factors (2 and 4), number of items per factor (4 or 8), the primary factor loading (0.40, 0.50, or 0.60), the correlation between factors (0.00, 0.50, and 0.70), and the proportion of variables with substantive cross-loadings (0.0%, 12.5%, or 25.0%). Notably, in the specific simulation scenario with 2 factors, 8 variables per factor and 25% of the observed variables with substantive cross-loadings, the number of variables with substantive cross-loadings was reduced to 2 instead of 4 [to maintain a maximum of 2 items with cross-loading per community&#59; @santiago2024], and simulation findings are in practice equal to those with 12.5% of the observed variables with substantive cross-loadings. In contrast to Santiago et al. [-@santiago2024], variables with a substantive cross-loading had a cross-loading of 0.40 to reflect real-world psychological data, where overlapping items typically load more strongly on their primary factor than on their secondary factor [@howard2023]. While we consider 0.32 to be the *lower bound* of a substantive factor cross-loading [@costello2005], we evaluated the detection of a substantive cross-loading of 0.40, since it is one of the most commonly used cut-offs across the factor analytical literature [@howard2023]. For each variable, the remaining non-substantive cross-loadings were randomly drawn from a normal distribution with a mean of 0 and a standard deviation of 0.05, $\mathcal{N}(0.00,0.05)$ .
+
+For each of the 100 replications, we computed the *reproduced correlation matrix* $R_{R}$ from $\Lambda\Phi\Lambda^{\top}$, where $\Lambda$ contained the standardised factor loadings and $\Phi$ contained the factor correlations. Then, we set the diagonal to 1 to obtain the correlation matrix $R_{P}$. To meet admissibility criteria, the correlation matrix $R_{p}$ had to be positive definite, and each variable's communality should not exceed 0.90. If either admissibility criterion was not met, the correlation matrix $R_{p}$ was generated again from the factor model. We then inverted $R_{P}$ to obtain the inverse correlation matrix $K = {R_{P}}^{- 1}$ and calculated the partial correlation between each pair of distinct variables as $w_{ij}$ = $- \frac{K_{ij}}{\sqrt{K_{ii}K_{jj}}}$ . These partial correlations formed the edges of the population network model $\Omega_{P}$.
+
+To generate multivariate normal data, we performed a Cholesky decomposition $R_{P} = U'U$ on the correlation matrix $R_{P}$ and the sample data were computed as $X = ZU$ where Z is a matrix of random multivariate normal data n (sample size) x p (number of variables). Following Ferrari and Barbiero [-@ferrari2012], to generate polytomous (5-point Likert scale) and dichotomous variables, we initially calculated the correlation matrix of the discretised variables $R_{O}$ based on the marginal distributions of the discretised variables and the population correlation matrix $R_{P}$ of the continuous variables as implied by the factor model. The marginal distributions were established in terms of cumulative probabilities for polytomous (0.2, 0.4, 0.6, 0.8, 1.0) and dichotomous (0.5, 1.0) variables. We then generated a matrix of multivariate discrete random variables of size n (sample size) x p (number of variables) based on the marginal distributions of the discretised variables and the correlation matrix of the discretised variables $R_{O}$ [@santiago2024].
+
+Once the data were simulated, the network was estimated with GLASSO based on the minimisation of the extended Bayesian information criterion (EBIC) [@golino2017]. For ordinal and binary items, polychoric and tetrachoric correlation matrices were used as input for each dataset, respectively [@christensen2023]. Overall, the simulation design 2 x 2 x 3 x 3 x 3 (number of factors x number of items per factor x primary factor loadings x factor correlations x proportion of variables with substantive cross-loadings) with 100 replications per condition resulted in 10,800 population networks. Given the three data types (continuous, ordinal, and binary) and sample sizes (300, 500, 1,000 and 5,000), the simulation generated 129,600 datasets to estimate sample networks.
+
+Considering that evaluating *every* possible community assignment would be computationally infeasible, we followed Yang and Leskovec [-@yang2012] and focused on assignments that differed from the true assignment by one to four community membership *perturbations*. For each population network and sample network estimated from the data, we initially scored with $Q_{\mathrm{ORM}}$ the true community assignment and then re-scored the $Q_{\mathrm{ORM}}$ after one, two, three or four community membership *perturbations*. Each perturbation consisted of adding or removing one community membership. For example, in the case of one perturbation, node X assigned to communities 1 and 2 could leave community 2 and be assigned only to community 1. In the case of two perturbations, node X assigned to communities 1 and 2 could leave community 2 and join community 3, being assigned to communities 1 and 3. In the case of two perturbations, node X assigned to community 1 could also leave community 1 and join community 2.
+
+We then scored with $Q_{\mathrm{ORM}}$ the community assignment after the perturbation. For one and two perturbations, all possible perturbations were evaluated, while for three and four perturbations, 100 random perturbations were evaluated for each. We evaluated the *average Omega* index, a chance-adjusted generalisation of the Adjusted Rand Index (ARI) that accommodates overlapping community assignments [@collins1988], indicating the average Omega of the highest $Q_{\mathrm{ORM}}$ solution across the 100 replications of each simulated condition. Average Omega values equal to or higher than 0.65, 0.80 and 0.90 were considered to indicate *moderate*, *good*, and *excellent* recovery, respectively [@steinley2004]. We also evaluated the *highly stringent* criterion of the *Proportion of perfect Omega*, indicating the proportion of replications in each simulated condition for which the highest $Q_{\mathrm{ORM}}$ solution had a perfect Omega with a value of 1. The reason for the highly stringent criterion of the *Proportion of perfect Omega* is that, in principle, modularity should assign the correct assignment with the highest score [@newman2006], although this does not always occur in practice [@brusco2023; @good2010]. Notably, since $Q_{\mathrm{ORM}}$ is computed for the original community assignment and after 1 to 4 community membership perturbations, the highest $Q_{\mathrm{ORM}}$ is not necessarily the global maximum. The average Omega and proportion of perfect Omega of the $Q_{\mathrm{ORM}}$ were then compared with fuzzy modularity $Q_{ov}$ to determine which modularity extensions had better performance [@santiago2024].
+
+## Results
+
+In the population network models, the $Q_{\mathrm{ORM}}$ average Omega was 0.985, while in the sample network models, the average Omega was 0.892, achieving *excellent* and *good* structural recovery, respectively. For the $Q_{OV}$, average Omega was 0.895 in the population and 0.797 in the sample network models, achieving *good* and *moderate* structural recovery. For the $Q_{\mathrm{ORM}}$, the Proportion of perfect Omega was 89.9% in the population network models, and 53.5% in the sample network models. For the $Q_{OV}$, the Proportion of perfect Omega was 50.1% in the population network models and 14.6% in the sample network models. The results, stratified according to primary loading and proportion of variables with substantive cross-loadings, are displayed in Figure 3.
+
+```{=latex}
+\begin{minipage}{\linewidth}
+```
+
+```{r figthree, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, out.width="100%", fig.pos="H", fig.cap="Structural recovery of the community assignment by the overlapping modularities"}
+knitr::include_graphics("Figures/Figure3.png")
+```
+
+\small
+
+Note. Overlapping modularities' performance in structural recovery of overlapping and non-overlapping assignments after node perturbations. QORM = Overlap-Reward Modularity; QOV = Fuzzy Modularity. The bottom x-axis indicates the sample size. The top x-axis indicates the proportion of variables with substantive cross-loadings (0.0%, 12.5% and 25.0%) and the primary factor loading (0.40, 0.50, and 0.60). The solid lines indicate the average population value, while the dashed lines and symbols (e.g., circles, squares, triangles) indicate the average sample values of the overlapping modularity metric across each condition.
+
+```{=latex}
+\end{minipage}
+```
+
+Figure 3 indicates that, in the population network models, the $Q_{\mathrm{ORM}}$ achieved *perfect* structural recovery in more than 80% of networks across almost all conditions. Putting this into perspective, across almost all conditions, in at least 8 out of 10 networks evaluated, the highest $Q_{\mathrm{ORM}}$ had an Omega value of 1. In conditions with .60 primary loading and 25% of variables with substantive cross-loading, the $Q_{\mathrm{ORM}}$ achieved perfect structural recovery in 69.8% of networks, while in conditions with .40 primary loading and 25% of variables with substantive cross-loading, the $Q_{\mathrm{ORM}}$ achieved perfect structural recovery in 46.9% of networks. The $Q_{\mathrm{ORM}}$ also surpassed $Q_{ov}$ across all conditions with substantive cross-loadings (and surpassed or was comparable across all conditions). Notably, according to theoretical expectations, the $Q_{ov}$ performance decreased as nodes became more unequally associated with the secondary community (e.g., primary loadings of .60 and cross-loading of .40). In the sample network models, while the perfect structural recovery of the $Q_{\mathrm{ORM}}$ decreased compared to the population, the perfect structural recovery of the $Q_{\mathrm{ORM}}$ increased with sample size across all conditions, getting close to population values in very large sample sizes (i.e., 5,000) and surpassing $Q_{ov}$ for a given sample size across all conditions.
+
+# Study 2
+
+## Methods
+
+In this follow-up simulation study, we used population factor models to generate simulated data and evaluate the performance of the WOS algorithm (which searches for assignments with the highest $Q_{\mathrm{ORM}}$) in identifying the correct community assignment in simulated data. The simulation strategy, data generation and sample network estimation were the same as described for the sample in Study 1. We then evaluated the performance of the WOS algorithm according to the *Omega Index* [@collins1988]; the *Mean Absolute Error (MAE)*, the average absolute difference between the identified number of communities and the true number of factors across replications; the *Mean Bias Error (MBE)*, the average difference between the identified number of communities and the true number of factors across replications; the *sensitivity*, the percentage of truly overlapping variables *correctly* assigned to their overlapping communities; and *specificity*, the percentage of truly non-overlapping variables *correctly* assigned to their unique community. Sensitivity could not be calculated for conditions without overlapping variables [@santiago2024].
+
+Based on the performance measures, the WOS algorithm was compared with the Walktrap with overlapping symptoms (Walk-Ov) algorithm, which achieved the best performance in a simulation study comparing overlapping community detection algorithms in psychological networks [@santiago2024]. In the Walk-Ov algorithm, the Walktrap algorithm is initially implemented to identify the community assignment and then nodes with an absolute standardised network loading of at least 0.20 in one or more secondary communities are considered overlapping in those communities, respectively [an update to the original algorithm, which used the cut-off of 0.15 for the original network loadings, we implemented here, also incorporating the unidimensionality check&#59; @santiago2024]. We also compared the WOS with a procedure based on bridge strength centrality [@jones2021]. Using the initial Walktrap partition, variables with bridge strength centrality above the 80th percentile were identified as overlapping symptoms and additionally assigned to the community with which they exhibited the largest sum of absolute edge weights among the remaining communities.
+
+To identify which simulation conditions impacted the algorithm’s performance the most, we conducted an analysis of variance (ANOVA) in which the Omega scores were pooled across the three methods (WOS, Walk-Ov and Top 20% bridge) and considered as the dependent variable and the manipulated variables were the independent variables, including all main effects and two- and three-way interactions. Partial eta squared values of 0.01, 0.06, and 0.14 are considered small, medium, and large effect sizes, respectively. We report large effect sizes [@santiago2024].
+
+## Results
+
+The WOS displayed a mean Omega of 0.76, sensitivity of 49.5%, specificity of 88.9%, MAE of 0.289 and MBE of -0.091. In comparison, the Walk-Ov displayed a mean Omega of 0.74, sensitivity of 53.8%, specificity of 86.0%, MAE of 0.347 and MBE of -0.175. Furthermore, the Top 20% bridge method displayed a mean Omega of 0.60, sensitivity of 64.4%, specificity of 77.1%, MAE of 0.347 and MBE of -0.175. Notably, the Walk-Ov and Top 20% bridge have the same MAE and MBE since they were based on the same Walktrap partitioning. The results, stratified according to number of factors, number of items per factor and proportion of variables with substantive cross-loadings, are displayed in Figure 4.
+
+```{=latex}
+\begin{minipage}{\linewidth}
+```
+
+```{r figfour, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, out.width="100%", fig.pos="H", fig.cap="Structural recovery, sensitivity and specificity according to sample size"}
+knitr::include_graphics("Figures/Figure4.png")
+```
+
+\small
+
+Note. WOS: Walktrap-Guided Overlap Search; Walk-Ov: Walktrap algorithm with overlapping nodes. The x-axis indicates the sample size. The y-axis indicates the Omega index, sensitivity and specificity. Higher values of the Omega index indicate better structural recovery. The results are stratified according to the number of items per factor, the number of factors and the proportion of variables with substantive cross-loadings.
+
+```{=latex}
+\end{minipage}
+```
+
+Figure 4 indicates that the WOS achieved superior or comparable structural recovery (and specificity) compared to the Walk-Ov and Top 20% bridge when factors contained 4 items, and comparable performance otherwise. Importantly, the WOS achieved approximately moderate (>0.65) or better structural recovery with sample sizes of 500 across all conditions, except with 2 factors, 4 items per factor, and 25% of variables with substantive cross-loadings, where the Average Omega was 0.43. Across many conditions, while the WOS showed decreased sensitivity compared to the other two methods, it demonstrated superior or comparable specificity. In the ANOVA analyses, the two large effect sizes identified were the factor correlation ($\eta_{p}^{2} = 0.251$) and the magnitude of primary factor loadings ($\eta_{p}^{2} = 0.176$). As such, the results stratified according to the two largest effect sizes, factor correlation and size of primary loading, are displayed in Figure 5.
+
+```{=latex}
+\begin{minipage}{\linewidth}
+```
+
+```{r figfive, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, out.width="100%", fig.pos="H", fig.cap="Structural recovery, sensitivity and specificity according to primary factor loading and factor correlation"}
+knitr::include_graphics("Figures/Figure5.png")
+```
+
+\small
+
+Note. WOS: Walktrap-Guided Overlap Search; Walk-Ov: Walktrap algorithm with overlapping nodes. Top 20% bridge: Nodes with top 20% bridge strength centrality. The x-axis indicates the sample size. The y-axis indicates the Omega index, sensitivity and specificity. Higher values of the Omega index indicate better structural recovery. The results are stratified according to the size of the primary factor loading and the factor correlation.
+
+```{=latex}
+\end{minipage}
+```
+
+Figure 5 indicates that, when factor correlations were 0.50 and 0.70, the WOS achieved superior or comparable structural recovery to the Walk-Ov and Top 20% bridge. Furthermore, with a sample size of 500, the WOS achieved at least moderate structural recovery in six of the nine conditions displayed in Figure 5. The exceptions occurred when primary loadings were 0.40 and factor correlations were 0.50 or 0.70 (average Omega = 0.604 and 0.342, respectively), and when primary loadings were 0.50 and the factor correlation was 0.70 (average Omega = 0.606). Averaged across the remaining simulation conditions, the WOS achieved its lowest structural recovery when the primary loading was 0.40 (average Omega = 0.624), compared with primary loadings of 0.50 and 0.60 (average Omega = 0.798 and 0.864, respectively). Notably, the WOS sensitivity was lowest when factors were uncorrelated. With a factor correlation of 0.00, the WOS sensitivity ranged from 0.06 to 0.53 for primary loadings of 0.40 and from 0.27 to 0.55 for primary loadings of 0.60 across sample sizes. In the same conditions, the Walk-Ov and the Top 20% bridge showed considerably higher sensitivity.
+
+# Study 3
+
+## Methods
+
+In the third study, we implemented the Walktrap, WOS and Walk-Ov algorithms in three publicly available networks from empirical studies. The first network was estimated (with the same specifications as in Simulations 1 and 2) from the Big Five Personality Test dataset from the Open-Source Psychometrics Project (available on: <https://openpsychometrics.org/_rawdata/>), containing responses from 19,719 participants (and a complete-case sample of 19,718 participants) to the 50-item IPIP Big-Five Factor Markers, measuring the dimensions of Extraversion, Neuroticism, Agreeableness, Conscientiousness, and Openness to Experience [@goldberg2006]. The items were rated on a five-point scale ranging from 1 (*Disagree*) to 5 (*Agree*). In the Open-Source Psychometrics Project, the responses were collected through an online personality test and participants provided informed consent that their anonymous data would be used for research purposes [for in-depth information, refer to @opensourcepsychometrics2019].
+
+The second network (i.e., edge weights, not individual-level data) was made public (available on: <https://osf.io/48m2t>) in Duek et al. [-@duek2021] and was originally estimated based on responses from 32,841 treatment-seeking U.S. veterans with PTSD who completed both the 17-item PTSD Checklist, measuring DSM-IV PTSD symptoms, and the 9-item PHQ-9, measuring depressive symptoms, within 14 days of each other. PCL items were rated on a five-point scale ranging from 1 (Not at all) to 5 (Extremely), and PHQ-9 items on a four-point scale ranging from 0 (Not at all) to 3 (Nearly every day). For this, we applied Walktrap directly to each network’s edge-weight matrix and used the resulting partition to initialise the WOS search (without the unidimensionality check). Ethics approval was provided by the Institutional Review Board [@duek2021].
+
+The third network was estimated in the present study (using GLASSO) from data originally analysed by McNally et al. [-@mcnally2017], made publicly available as supplementary material to that article (<https://doi.org/10.1017/S0033291716003287>) and as the Rogers dataset in the MPsychoR R package. The data comprise responses from 408 adults with a primary diagnosis of obsessive–compulsive disorder (OCD), who completed the 16-item QIDS-SR, measuring depressive symptoms, and the 10-item Y-BOCS-SR, measuring the severity of obsessions and compulsions. QIDS-SR items were rated on a four-point scale (0–3) and Y-BOCS-SR items on a five-point scale (0–4). All patients provided written informed consent for their de-identified data to be used for research, and the original study complied with the ethical standards of the relevant national and institutional committees and with the Declaration of Helsinki [@mcnally2017]. Given that the current study conducted secondary analyses of publicly available data and network edge weights reported in published studies, in accordance with applicable local legislation and Adelaide University requirements, the current study did not require ethical review or approval.
+
+## Results
+
+The three network models are displayed in Figure 6. In the first network of the 50-item IPIP Big-Five Factor Markers (Figure 6, top row), the three algorithms, Walktrap, WOS and Walk-Ov, identified a non-overlapping community assignment, where each item was assigned to its theoretical dimension of Extraversion, Neuroticism, Agreeableness, Conscientiousness, and Openness to Experience. Importantly, in this case, the $Q_{\mathrm{ORM}}$ is equivalent to the value of the traditional modularity $Q$. In the second network of the 17-item PTSD Checklist and the 9-item PHQ-9 (Figure 6, middle row), while the Walktrap and Walk-Ov identified 3 communities (with no overlapping symptoms), the WOS identified 4 communities, with the additional community being the established *emotional numbing* (PCL8, PCL9, PCL10, PCL11, PCL12) community [@overstreet2023]. The WOS also identified the item PHQ-7 (“trouble concentrating on things, such as reading the newspaper or watching television”) as overlapping between the PHQ-9 (unidimensional) *depression* community and the PTSD Checklist *hyperarousal* community. In the third network of the 16-item QIDS-SR and the 10-item Y-BOCS-SR (Figure 6, bottom row), the Walktrap and Walk-Ov identified 4 communities, while the WOS identified 5 communities, with the additional community being the *sleep disturbance* (onset, mid, late, hyper, fatig) community [@hong2015]. The WOS also identified the item *fatig* (“energy level”) as overlapping between the QIDS-SR *sleep disturbance* community and the *mood and cognition* community. This illustrates a case in which the WOS identified two communities with overlapping symptoms, whereas the Walktrap and Walk-Ov algorithms merged them into a single community.
+
+\clearpage
+
+```{r figsix, echo=FALSE, eval=TRUE, warning=FALSE, include=TRUE, fig.align="center", out.width="81%", fig.pos="H", fig.cap="Community assignment according to the Walktrap, Walk-Ov and WOS algorithms in three empirical datasets"}
+knitr::include_graphics("Figures/Figure6.png")
+```
+
+\begingroup
+\small
+
+Note. WOS: Walktrap-Guided Overlap Search; Walk-Ov: Walktrap algorithm with overlapping nodes. Variables are displayed as nodes, while partial correlations are displayed as edges. Blue edges indicate positive partial correlations, while red edges indicate negative partial correlations. The thickness and saturation of the edges indicate the size of the partial correlation. The nodes are coloured according to the community assignment, where nodes with more than one colour are considered overlapping nodes, being assigned to more than one community.
+
+\par\endgroup
+\clearpage
+
+# Discussion
+
+The current study proposed a modularity extension to overlapping symptoms named Overlap-Reward Modularity, which is more aligned with how overlapping symptoms are traditionally conceptualised in psychopathology, and which showed good population and finite-sample performance in identifying overlapping symptoms in psychological networks under realistic sample sizes. The current study also conducted a large simulation study to investigate the performance of a newly developed algorithm, the Walktrap-Guided Overlap Search, which achieves comparable or better performance to the best available algorithm for overlapping community detection. The implications for overlapping community detection in psychological networks are discussed below.
+
+Over the last decade, in psychological networks, while the use of non-overlapping community detection has been well-established [@golino2020], researchers had the intuition that items which display cross-loadings in factor models would correspond to overlapping symptoms [@mcwilliams2019], that overlapping symptoms would be essential to conceptualise comorbidity [@blanken2018; @christensen2025; @cramer2010] and that the removal of items with cross-loadings (justified under the latent trait theory) would be detrimental in psychological networks [@mcwilliams2019; @santiago2024], leading to initial studies on the development and evaluation of overlapping community detection algorithms [@brusco2024; @santiago2024]. In terms of empirical studies, researchers have used overlapping community detection algorithms to evaluate networks of depression and anxiety [@mermin2026], emotions [@lange2021], boredom and mind wandering [@martarelli2021], self-injury [@zhang2026], among many others. Overall, researchers have discussed that certain psychological constructs show “fuzzy boundaries” between several dimensions [@teulings2026], and have recommended that “the high likelihood that there are fuzzy boundaries between communities in psychometric networks suggests the need for approaches that allow a variable to ‘cross-load’ (to borrow a term from the latent variable literature) on multiple communities” [@werner2025, p. 2].
+
+In terms of community detection in psychological networks, one important consideration is that the presence of cross-loadings impairs the performance of non-overlapping community detection algorithms. A previous simulation study by Brandenburg and Papenberg [-@brandenburg2024] that investigated the accuracy of non-overlapping community detection algorithms when data were generated by factor models showed that, when each item loaded on two factors instead of one, the Walktrap algorithm's accuracy in estimating the number of factors dropped from 79.2% to 21.1%. For example, in our study, under conditions with two factors, four items per factor, primary loadings of 0.60, a factor correlation of 0.70 and 25% of variables with substantive cross-loadings, the Louvain unidimensionality check identified unidimensionality in 97.3% of replications across all sample sizes and data types. Furthermore, in the presence of cross-loadings, the identified dimensionality through non-overlapping community detection becomes unstable, since the items with cross-loadings are identified in one community or another [for instance, when the data are resampled through bootstrap or in repeated runs of non-deterministic community detection algorithms&#59; @christensen2021a; @werner2025] and their community assignment is well known not to replicate across different samples and populations [@siuda2020].
+
+In our study, the WOS showed at least moderate structural recovery in detecting overlapping symptoms across most conditions with realistic sample sizes (e.g., 500) used by psychological researchers. Importantly, the WOS and Walk-Ov performance was comparable across most conditions, providing further evidence that the Walk-Ov is a good overlapping community detection algorithm for psychological networks [@santiago2024], with the distinction that the WOS had lower sensitivity, but higher specificity. The lower sensitivity of the WOS was most pronounced when factors were uncorrelated, which may seem counterintuitive, since overlapping symptoms should be easier to distinguish when communities are not otherwise associated. One possible explanation is that, without factor correlations, between-community edges are weaker and more strongly shrunk towards zero by GLASSO regularisation, so the *overlapping-as-member loading* $\eta_{ih}^{'}$ of a truly overlapping node more often falls below the overlap penalty $\tau$, which was calibrated across all factor correlations. This interpretation is consistent with the increase in sensitivity with sample size in these conditions. Future studies could examine whether calibrating $\tau$ according to the estimated between-community connectivity improves sensitivity when factors are uncorrelated. Nonetheless, despite these results, uncorrelated (i.e., orthogonal) factors are rare in psychological data [@fabrigar1999]. We believe that the higher specificity of the WOS, resulting in a low false positive rate, is desirable in the emerging field of overlapping community detection, where falsely identified overlapping symptoms could lead to premature and incorrect changes to psychological theory.
+
+The conditions in which the WOS (and the $Q_{\mathrm{ORM}}$) had lower performance were when primary loadings were small (0.40) and factor correlations were high (0.70). Notably, it’s well-established that lower primary loadings and higher factor correlations both make communities harder to distinguish by narrowing the gap between within- and between-community associations [@golino2020]. For instance, considering that traditional modularity $Q$ and the $Q_{\mathrm{ORM}}$ are based on the premise that communities are densely connected internally relative to their connections with the rest of the network, Brusco et al. [-@brusco2023] also found that exact modularity maximisation recovered the true community structure less often when within-community cohesion was weaker (with the Proportion of perfect ARI of modularity $Q$ decreasing from 89.3% to 66.5% as the within-community edge probability decreased from .90 to .70, averaging over the number of communities and between-community edge probabilities). Notably, in the context of overlapping community detection, community detection is considered even more challenging than its non-overlapping counterpart, since overlapping modularity and algorithms must identify not only the core of each community but also the overlapping items [@vieira2020].
+
+Overall, our methodological advice is that researchers employ the WOS as their primary method for identifying overlapping community structures, since the WOS performance was comparable to the Walk-Ov overall, better when factors are correlated, and with higher specificity. Researchers may employ the Walk-OV as a complementary algorithm when they are primarily interested in identifying overlapping symptoms (and less worried about false positives), given its higher sensitivity. When the two algorithms yield discrepant community assignments, researchers should base their choice of the community assignment based on substantive psychological theory (since the community assignment maximising $Q_{\mathrm{ORM}}$ generally approximates the true community assignment but does not necessarily recover it perfectly).
+
+The current study has several contributions. We proposed a modularity extension that is more aligned with how overlapping symptoms are conceptualised in psychology, a benchmark for simulating psychological networks with overlapping symptoms when they are *substantively* but *unequally* associated with communities, and an overlapping community detection algorithm that achieved comparable performance to existing algorithms with higher specificity and at least moderate performance under realistic sample sizes (e.g., 500). The study also had multiple limitations. Firstly, the $Q_{\mathrm{ORM}}$ has two parameters, the *reward contribution* $\lambda$ and *overlap* *penalty* $\tau$, whose values were tuned in a pilot under the same simulation conditions. As such, while the $Q_{\mathrm{ORM}}$ showed good performance under the current simulation conditions, future studies should evaluate it in other conditions. These include variables with cross-loadings to three or more communities, stronger non-substantive cross-loadings, other sizes of substantive cross-loadings (e.g., 0.32), unequal community sizes [@brusco2023], variables with skew [@santiago2024] and population error. More generally, the findings from this study rely on the assumption that factor models can be used to generate data that appropriately describe psychological networks with overlapping symptoms and that substantive factor cross-loading is a good metric to inform overlapping symptoms. While we believe that, more than a statistical convenience, generating data from factor models is consistent with network theory (and was extremely successful for non-overlapping community detection), due to behaviours clustering together as a result of strong causal connections, future work should consider other data-generating mechanisms, such as generating data directly from network models. For instance, it’s possible that the network cross-loading or other measures are better metrics (than factor cross-loadings) to inform overlapping symptoms, and modularity extensions and algorithms should be developed based on these new metrics, and this constitutes a point of future theoretical examination. Overall, we hope that this study contributes to rigorous theoretical and methodological bases for the emerging field of overlapping community detection in psychological networks and helps the field move toward a (potential) consensus on a *practical, quantitative* *definition* of overlapping symptoms in psychological networks (similar to the definition of what a substantive cross-loading is in factor models and established thresholds), which is required for progress and establishing best practices.
+
+# Conclusion
+
+The presence of overlapping symptoms is common across multiple psychopathologies and psychological processes. The current study proposed a modularity extension that is suitable for psychological processes, where variables are substantively but unequally associated, and a new overlapping community detection algorithm, which achieved good performance in realistic sample sizes and was comparable overall to existing alternatives, with superior performance under certain circumstances (e.g., correlated factors) and with higher specificity. This constitutes an important contribution to the new field of overlapping community detection in psychological networks.
+
+\clearpage
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
+
+```{=latex}
+\clearpage
+\beginsupplement
+```
+
+# Supplementary Materials {.unnumbered}
+
+## Supplementary Note 1 {.unnumbered}
+
+We provide below a step-by-step explanation of the calculation of $Q_{\mathrm{ORM}}$ in an example network (Supplementary Figure 1).
+
+```{r supfigone, echo=FALSE, eval=TRUE, fig.align="center", out.width="46%", fig.pos="H", fig.cap="Example network structure with an overlapping symptom"}
+knitr::include_graphics("Figures/SupplementaryFigure1.png")
+```
+
+*Note.* Variables are displayed as nodes, while partial correlations are displayed as edges. Green edges indicate positive partial correlations, while red edges indicate negative partial correlations. The thickness and saturation of the edges indicate the size of the partial correlation. The nodes are coloured according to the community assignment, where nodes with more than one colour are considered overlapping nodes, being assigned to more than one community.
+
+Supplementary Figure 1 indicates that variable X has substantive edge weights with nodes A1 and A2 belonging to Community 1 (blue) and nodes B1 and B2 belonging to Community 2 (orange). To further demonstrate the substantive association of variable X with both communities, in the case of a non-overlapping assignment where node X was assigned *only* to Community 1, the network loading of node X would be 0.56 on Community 1 and 0.28 on Community 2, indicating small overlap with Community 2 according to conventional guidelines [\>0.20&#59; @christensen2025].
+
+### Determining the primary community assignment of X {.unnumbered}
+
+To determine the primary community assignment of X, we first calculate each symptom's strength by adding the absolute weights of its connections. For X, the sum is 0.420 + 0.380 + 0.245 + 0.215 = 1.260. The strengths of A1, A2, B1 and B2 are 0.930, 0.895, 0.745 and 0.720, respectively. Together, the five strengths sum to 4.550.
+
+We then compare each edge weight with the edge weight expected given the strengths of the two symptoms. For X and A1, the expected edge weight is 1.260 $\times$ 0.930 $\div$ 4.550 = 0.2575. The observed weight exceeds this by 0.420 $-$ 0.2575 = 0.1625. Summing these differences for each community gives 0.2946 for C1 and 0.0543 for C2, so C1 is the primary community for X.
+
+\clearpage
+
+### Calculating the traditional modularity computed from primary assignments $Q_{p}$ {.unnumbered}
+
+With X assigned to its primary community (C1), traditional modularity computed from primary assignments $Q_{p}$ compares the proportion of edge weight that falls within communities with the proportion expected by chance. The total edge weight in the network is 2.275 (half the sum of all strengths, 4.550 $\div$ 2), of which 1.790 comes from edges connecting symptoms assigned to the same community, giving an observed proportion of 0.7868 (1.790 $\div$ 2.275). The expected proportion is obtained by squaring each community's share of the total strength and summing them. C1 (X, A1 and A2) has a total strength of 3.085 and C2 (B1 and B2) has a total strength of 1.465, giving an expected proportion of 0.5634 [(3.085 $\div$ 4.550)$^2$ + (1.465 $\div$ 4.550)$^2$]. Traditional modularity is the difference between the observed and expected proportions: *Q* = 0.2234 (0.7868 $-$ 0.5634).
+
+### Evaluating a Second Community Membership {.unnumbered}
+
+To calculate the *overlapping-as-member loading*, we temporarily change X's primary community assignment to C2. For each member of C2, we first compute the absolute unstandardised revised network loading on C2 by summing its edge weights to the other members of C2, taking the absolute value of this sum and multiplying it by the community size divided by the number of other nodes in the community (3/2 = 1.5). For X, this gives 0.6900 [(0.245 + 0.215) $\times$ 1.5]. The corresponding values for B1 and B2 are 1.1025 [(0.245 + 0.490) $\times$ 1.5] and 1.0575 [(0.215 + 0.490) $\times$ 1.5]. The three loadings sum to 2.8500. We raise this sum to the power of 1 $\div$ ln(6), where ln is the natural logarithm, and 6 is twice the community size. The divisor is 1.7941, above the minimum of 1. After standardisation, the *overlapping-as-member loading* of X on C2 is therefore 0.6900 $\div$ 1.7941 = 0.3846.
+
+After returning X's primary community assignment to C1, we estimate the *expected leakage*, defined as the network loading of X on C2 that would be expected solely from the association between C1 and C2. To do so, we use the non-overlapping members of C1 (A1 and A2) as a reference. Their mean network loading on their own community (C1) is 0.6316, whereas their mean network cross-loading on C2 is 0.0077. Because X has a slightly weaker network loading on C1 (0.5614) than the average non-overlapping member of C1, we would also expect X to have a proportionally weaker network cross-loading on C2 due to the association between the two communities. Accordingly, the *expected leakage* of X on C2 is (0.5614 $\div$ 0.6316) $\times$ 0.0077 = 0.0068.
+
+The next step then is to calculate the *misplacement penalty*. Since all four non-overlapping symptoms (A1, A2, B1, B2) load most strongly on their own community, the misplacement penalty is zero. For example, A1 has a considerably higher network loading on its assigned community, C1 (0.6457), than on C2 (0.0062), and therefore incurs no misplacement penalty.
+
+To calculate the overlap reward term $R_{over}$, we subtract the *overlap penalty* (0.2460), the *expected leakage* (0.0068) and the *misplacement penalty* (0.0000) from the *overlapping-as-member loading* of X on C2 (0.3846). Since X is the only overlapping symptom and has only one secondary community membership, the overlap penalty is applied only once. This yields an overlap reward contribution of 0.3846 $-$ 0.2460 $-$ 0.0068 $-$ 0.0000 = 0.1318. We then multiply this value by the overlap weight $(\lambda = 4)$ divided by twice the number of symptoms ($2\times5=10$), yielding a multiplier of 0.4. As such, the *overlap reward term* $R_{over}$ is 0.4 $\times$ 0.1318 = 0.0527.
+
+As such, assigning X to both communities yields $Q_{\mathrm{ORM}}$ = 0.2234 + 0.0527 = 0.2761. This $Q_{\mathrm{ORM}}$ is higher than placing X in C1 alone (0.2234) or C2 alone (0.1178). If fuzzy modularity $Q_{ov}$ were used (instead of the $Q_{\mathrm{ORM}}$), the fuzzy modularity $Q_{ov}$ would favour assigning X only to Community 1 ($Q_{ov} = 0.223$) instead of to both communities ($Q_{ov} = 0.220$), despite the substantive conditional associations between X and the nodes from Community 2.
+
+\clearpage
+
+## Supplementary Note 2 {.unnumbered}
+
+```{=latex}
+\begin{table}[H]
+\small
+\caption{Pseudocode for the Walktrap-Guided Overlap Search (WOS) algorithm}
+\label{tab:wos}
+\setlength{\tabcolsep}{0pt}
+\renewcommand{\arraystretch}{1.17}
+\begin{tabular}[t]{@{}r@{\hspace{0.9em}}p{\dimexpr\linewidth-2.7em\relax}@{}}
+\toprule
+\multicolumn{2}{@{}p{\linewidth}@{}}{\textbf{Input:} Data matrix $X_{n\times J}$, where \emph{n} is the number of observations and \emph{J} is the number of variables.} \\
+\multicolumn{2}{@{}p{\linewidth}@{}}{\textbf{Output:} Community assignment \emph{C} allowing overlapping memberships.} \\
+\textbf{1} & estimate a regularised partial correlation network $\widehat{\Omega}$ using EBICglasso \\
+\textbf{2} & if the unidimensionality check (Louvain on the zero-order correlations) finds one dimension, return the unidimensional structure \\
+\textbf{3} & apply the Walktrap algorithm to $\widehat{\Omega}$ to obtain an initial non-overlapping community partition \emph{P} \\
+\textbf{4} & initialize the community assignment \emph{C} using the initial non-overlapping community partition \emph{P.} Nodes with edges that the Walktrap left unassigned start as single-node communities, while nodes without edges are left out of the search \\
+\textbf{5} & compute the value of the modularity extension $Q_{\mathrm{ORM}}$ for the community assignment \emph{C}, denoted $Q_{\mathrm{ORM}}^{C}$ \\
+\midrule
+\multicolumn{2}{@{}p{\linewidth}@{}}{\emph{Greedy local modularity search}} \\
+\textbf{6} & \textbf{repeat} \\
+\textbf{7} & \hspace*{1em}$N_{1}$: all assignments that add one node \emph{i} to, or remove it from, one community \emph{c} \\
+\textbf{8} & \hspace*{1em}$N_{2}$: all assignments that move one node \emph{i} from community \emph{c} to community $c'$ \\
+\textbf{9} & \hspace*{1em}$N_{3}$: all assignments that split one community into two, or merge two communities \\
+\textbf{10} & \hspace*{1em}\textbf{for} \emph{N} \textbf{in} $N_{1}$, $N_{2}$, $N_{3}$: \\
+\textbf{11} & \hspace*{2em}\textbf{if} some $C'$ in \emph{N} has $Q_{\mathrm{ORM}}$($C'$) $>$ $Q_{\mathrm{ORM}}$(\emph{C}), update \emph{C} to the $C'$ with the highest $Q_{\mathrm{ORM}}$ and go to line 6 \\
+\textbf{12} & \hspace*{1em}\textbf{end for} \\
+\textbf{13} & \textbf{until} no neighbourhood increases $Q_{\mathrm{ORM}}$ \\
+\textbf{14} & \textbf{end repeat} \\
+\midrule
+\multicolumn{2}{@{}p{\linewidth}@{}}{\emph{Random perturbation}} \\
+\textbf{15} & \emph{k} $\leftarrow$ 2 \\
+\textbf{16} & \textbf{while} \emph{k} $\leq$ $k_{\max}$ \textbf{and} fewer than \emph{2,500} evaluations of $Q_{\mathrm{ORM}}$ have been made \\
+\textbf{17} & \hspace*{1em}generate $C'$ by applying \emph{k} random changes of one membership in \emph{C} (each adds node \emph{i} to community \emph{c} or removes it from \emph{c}) \\
+\textbf{18} & \hspace*{1em}Run the greedy local modularity search starting from the perturbed assignment $C'$ and $C''$ is the best assignment based on $Q_{\mathrm{ORM}}$ \\
+\textbf{19} & \hspace*{1em}\textbf{if} $Q_{\mathrm{ORM}}$($C''$) $>$ $Q_{\mathrm{ORM}}$(\emph{C}), update \emph{C} $\leftarrow$ $C''$ and \emph{k} $\leftarrow$ 2 \\
+\textbf{20} & \hspace*{1em}\textbf{else} \emph{k} $\leftarrow$ \emph{k} + 1 \\
+\textbf{21} & \textbf{end while} \\
+\midrule
+\multicolumn{2}{@{}p{\linewidth}@{}}{\emph{Split-and-search}} \\
+\textbf{22} & \textbf{repeat} \\
+\textbf{23} & \hspace*{1em}\textbf{for} each community \emph{c} in \emph{C} \\
+\textbf{24} & \hspace*{2em}generate $C'$ by replacing community \emph{c} with the bipartition yielding the highest modularity $Q_{\mathrm{ORM}}$ \\
+\textbf{25} & \hspace*{2em}run the variable neighbourhood search in lines 6 to 21 \\
+\textbf{26} & \hspace*{2em}\textbf{if} $Q_{\mathrm{ORM}}$($C''$) $>$ $Q_{\mathrm{ORM}}$(\emph{C}), update \emph{C} $\leftarrow$ $C''$ and go to line 22 \\
+\textbf{27} & \hspace*{1em}\textbf{end for} \\
+\textbf{28} & \textbf{until} no split-and-search restart increases $Q_{\mathrm{ORM}}$ \\
+\textbf{29} & \textbf{return} the final community assignment \emph{C} \\
+\bottomrule
+\end{tabular}
+\end{table}
+```

@@ -10,14 +10,14 @@ here <- local({
   dirname(normalizePath(hit[1L], winslash="/"))
 })
 study3_dir <- here
-# Keep empirical inputs and generated results outside the manuscript archive.
-study3_local <- Sys.getenv("STUDY3_DIR", file.path(here, "..", "..", "Study3-Local"))
+# Keep empirical inputs and rerun results separate from the published files.
+study3_local <- Sys.getenv("STUDY3_DIR", file.path(here, "..", "Study3-Local"))
 data_dir <- file.path(study3_local, "Data")
 missing_files <- c("BigFive.zip", "Duek.csv")
 missing_files <- missing_files[!file.exists(file.path(data_dir, missing_files))]
 if (length(missing_files)) {
   stop("Missing ", paste(missing_files, collapse = ", "), " in ", data_dir,
-       ". See FINAL/README.md for the sources and STUDY3_DIR setting.", call. = FALSE)
+       ". See README.md for the sources and STUDY3_DIR setting.", call. = FALSE)
 }
 source(file.path(study3_dir,"../02-Algorithms/Qorm.R"),local=TRUE)
 source(file.path(study3_dir,"../02-Algorithms/WOS.R"),local=TRUE)
