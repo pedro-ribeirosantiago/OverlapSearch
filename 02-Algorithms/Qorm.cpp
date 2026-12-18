@@ -6,6 +6,7 @@
 #include <Rcpp.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -14,6 +15,20 @@ struct QormScorer {
   int n;
   std::vector<double> W, B;  // column-major n x n
   double total;
+  // The scorer belongs to one network. Reuse scores across its WOS restarts.
+  std::unordered_map<std::string,double> cover_scores;
+  std::vector<double> score_settings;
+  struct Partition {
+    double modularity = 0;
+    std::vector<double> cross;
+  };
+  std::unordered_map<std::string,Partition> partitions;
+
+  static std::string partition_key(const std::vector<int>& primary, int K) {
+    std::string key(reinterpret_cast<const char*>(primary.data()), primary.size()*sizeof(int));
+    key.append(reinterpret_cast<const char*>(&K), sizeof(K));
+    return key;
+  }
   std::unordered_map<std::string, std::vector<double>> saved;  // loadings by primary partition
   std::unordered_map<std::string, std::vector<double>> saved_floor;  // floored loadings
   // Floor (applied after the loadings): 0 none, 1 every loading, 2 guest reward only.
@@ -36,10 +51,7 @@ struct QormScorer {
 
   // n x K absolute standardized loadings on the partition `primary` (0-based).
   const std::vector<double>& loadings(const std::vector<int>& primary, int K) {
-    std::string key;
-    key.reserve(n * 3);
-    for (int i = 0; i < n; ++i) { key += std::to_string(primary[i]); key += ','; }
-    key += std::to_string(K);
+    std::string key = partition_key(primary,K);
     auto found = saved.find(key);
     if (found != saved.end()) return found->second;
 
@@ -120,16 +132,17 @@ struct QormScorer {
   }
 
   const std::vector<double>& floored(const std::vector<int>& primary, int K) {
+    std::string key = partition_key(primary,K);
+    auto found = saved_floor.find(key);
+    if (found != saved_floor.end()) return found->second;
     loadings(primary, K);
-    std::string key;
-    for (int i = 0; i < n; ++i) { key += std::to_string(primary[i]); key += ','; }
-    key += std::to_string(K);
     return saved_floor.find(key)->second;
   }
 
   // Returns Qorm, modularity, summed loadings, extra memberships, leakage,
   // misplacement (the last four before weighting).
-  std::vector<double> score(const Rcpp::NumericMatrix& M, double c, double beta, double lambda, double mu) {
+  template<class Membership>
+  std::vector<double> score(const Membership& M, double c, double beta, double lambda, double mu) {
     if (M.nrow() != n) Rcpp::stop("The membership matrix needs one row per item.");
     int K = M.ncol();
     std::vector<int> mem(n, 0), primary(n, -1);
@@ -162,10 +175,21 @@ struct QormScorer {
         primary[i] = pick;
       }
     }
-    double modularity = 0;
-    for (int j = 0; j < n; ++j)
-      for (int i = 0; i < n; ++i) if (primary[i] == primary[j]) modularity += B[i + j * n];
-    modularity /= total;
+    // Preserve the original summation order for both quantities.
+    if (partitions.size() >= 4096) partitions.clear();
+    auto entry = partitions.emplace(partition_key(primary,K), Partition());
+    Partition& partition = entry.first->second;
+    if (entry.second) {
+      partition.cross.assign(K*K,0.0);
+      for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+          double weight = B[i+j*n];
+          if (primary[i] == primary[j]) partition.modularity += weight;
+          partition.cross[primary[i]+primary[j]*K] += weight;
+        }
+      partition.modularity /= total;
+    }
+    const double modularity = partition.modularity;
     // A community with fewer than two primary members has no core for network
     // loadings (its within loading is 0/0): loadings on it are 0, so a
     // membership in it earns no reward and still pays c (as in Qorm.R).
@@ -177,6 +201,8 @@ struct QormScorer {
     double loading = 0, expected = 0, misplaced = 0, extra = 0;
     for (int i = 0; i < n; ++i) extra += mem[i] - 1;
     if (overlap) {
+      // cross[h + g * K]: sum of B between the primary members of h and g
+      const auto& cross = partition.cross;
       std::vector<double> L = floor_mode == 1 ? floored(primary, K) : loadings(primary, K);
       if (any_coreless)
         for (int g = 0; g < K; ++g)
@@ -204,7 +230,19 @@ struct QormScorer {
           // moved into h (same revised loadings, i counted in h's total).
           std::vector<int> moved = primary;
           moved[i] = h;
-          if (!coreless[h]) loading += (floor_mode ? floored(moved, K) : loadings(moved, K))[i + h * n];
+          if (!coreless[h]) {
+            double guest = (floor_mode ? floored(moved, K) : loadings(moved, K))[i + h * n];
+            // Merger cap: the loading on h is capped at its value after h is merged
+            // with any community i does not belong to, when that merger raises modularity.
+            for (int g = 0; g < K; ++g) {
+              if (M(i, g) > 0 || size[g] == 0) continue;
+              if (2 * cross[h + g * K] <= 1e-12 * total) continue;
+              std::vector<int> merged = moved;
+              for (int j = 0; j < n; ++j) if (primary[j] == g) merged[j] = h;
+              guest = std::min(guest, (floor_mode ? floored(merged, K) : loadings(merged, K))[i + h * n]);
+            }
+            loading += guest;
+          }
           for (int g = 0; g < K; ++g)
             if (g != h && M(i, g) > 0 && own[g] > 0) expected += L[i + g * n] / own[g] * back[g + h * K];
         }

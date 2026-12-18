@@ -180,8 +180,67 @@ data.generator.names <- c(
 
 source(file.path(algorithm_dir,"Qorm.R"), local = TRUE) #Overlap-reward modularity (Qorm)
 source(file.path(algorithm_dir,"WOS.R"), local = TRUE) #Walktrap-guided overlap search (WOS)
-# Faster C++ version of Qorm
-qorm_enable_cpp(algorithm_dir, Sys.getenv("QORM_CPP_CACHE", file.path(tempdir(), "qorm-cpp")))
+# Compile and validate both libraries once in the main process.
+study2_build <- tempfile("study2-compiled-")
+dir.create(study2_build)
+source(file.path(algorithm_dir,"WOS-fast.R"), local = TRUE)
+wos_enable_cpp(algorithm_dir, file.path(study2_build, "wos"))
+source(file.path(algorithm_dir,"Ordinal.R"), local = TRUE)
+ordinal_enable_cpp(algorithm_dir, file.path(study2_build, "ordinal"))
+
+study2_bindings <- function(component) {
+  files <- list.files(file.path(study2_build, component), pattern="[.]cpp[.]R$",
+                      recursive=TRUE, full.names=TRUE)
+  if (length(files)!=1L) stop("Could not locate Rcpp bindings for ", component)
+  files
+}
+
+start_study2_workers <- function(count, log_file, context) {
+  limits <- c("OMP_NUM_THREADS","OPENBLAS_NUM_THREADS","MKL_NUM_THREADS","BLIS_NUM_THREADS")
+  previous <- Sys.getenv(limits, unset=NA_character_)
+  on.exit({
+    Sys.unsetenv(limits[is.na(previous)])
+    if (any(!is.na(previous))) do.call(Sys.setenv, as.list(previous[!is.na(previous)]))
+  }, add=TRUE)
+  do.call(Sys.setenv, as.list(setNames(rep("1", length(limits)), limits)))
+  cl <- parallel::makePSOCKcluster(count, setup_timeout=120, outfile=log_file)
+  ready <- FALSE
+  on.exit(if (!ready) parallel::stopCluster(cl), add=TRUE)
+
+  # The validated R functions share code. Each worker needs local native pointers.
+  search <- list(wos_vns=wos_vns, wos_best_bipartition=wos_best_bipartition)
+  ordinal <- list(contord=GenOrd::contord, ordcont=GenOrd::ordcont)
+  parallel::clusterCall(cl, function(folder, wos_file, ordinal_file, search, ordinal) {
+    library(EGAnet)
+    library(GenOrd)
+    loadNamespace("Rcpp")
+    loadNamespace("mvtnorm")
+    for (file in c("Qorm.R","WOS.R")) source(file.path(folder,file))
+    source(wos_file, local=qorm_cpp_env)
+    assign("wos_vns_r", wos_vns, globalenv())
+    assign("wos_best_bipartition_r", wos_best_bipartition, globalenv())
+    local_search <- new.env(parent=globalenv())
+    local_search$state <- new.env()
+    for (name in names(search)) {
+      environment(search[[name]]) <- local_search
+      assign(name,search[[name]],globalenv())
+    }
+    compiled <- new.env()
+    source(ordinal_file, local=compiled)
+    for (name in names(ordinal)) {
+      environment(ordinal[[name]])$compiled <- compiled
+      utils::assignInNamespace(name,ordinal[[name]],"GenOrd")
+    }
+    NULL
+  }, algorithm_dir, study2_bindings("wos"), study2_bindings("ordinal"), search, ordinal)
+  parallel::clusterExport(cl, c("run_condition","checkpoint_run_condition","checkpoint_write",
+    "walkov_cover","bridge_cover","cover_recovery","recovery_metrics","placement_recovery","fit_methods",
+    "vartype","primload","ncrosst","nvart","sampt","nfact","corft",
+    "iter","methods","walkov_cutoff","rescore_from","rescore_samples","saved_network",
+    data.generator.names), envir=context)
+  ready <- TRUE
+  cl
+}
 
 ########################
 ### RECOVERY METRICS ###
@@ -292,6 +351,17 @@ fit_methods <- function(network, ega, unidimensional, truth, overlap, nodes, tru
   out
 }
 
+# Networks saved by an earlier run for this condition (rescoring mode)
+rescore_samples <- function(condition) {
+  file <- file.path(rescore_from, sprintf("networks-%04d.rds", condition$.progress_id))
+  if (!file.exists(file)) stop("No saved networks for condition ", condition$.progress_id, ": ", file)
+  saved <- readRDS(file)
+  if (!identical(saved$condition, condition[!startsWith(names(condition), ".")]) ||
+      length(saved$samples) != iter)
+    stop("The saved networks in ", file, " are from a different condition or number of replications.")
+  saved$samples
+}
+
 # Rebuild the network and Walktrap communities of a saved sample
 saved_network <- function(s) {
   p <- length(s$nodes)
@@ -346,16 +416,14 @@ bridge_cover <- function(network, reference, top = .20) {
 # Each condition is saved when completed, so the simulation can be resumed
 
 # Run the conditions in parallel and print the progress
-parallel_conditions_progress <- function(start_worker, workers, jobs, pending, results, context,
+parallel_conditions_progress <- function(cl, jobs, pending, results, context,
                                          progress_seconds=15) {
   if (length(progress_seconds) != 1L || !is.finite(progress_seconds) || progress_seconds <= 0)
     stop("progress_seconds must be positive.")
   send <- getFromNamespace("sendCall", "parallel")
   receive <- getFromNamespace("recvResult", "parallel")
   task <- get("checkpoint_run_condition", envir=context, inherits=TRUE)
-  # A new worker for each condition avoids accumulating memory
-  cl <- vector("list", min(workers, length(pending)))
-  on.exit(for (node in cl) if (!is.null(node)) try(parallel::stopCluster(node), silent=TRUE), add=TRUE)
+  # Dispatch the next pending condition to each available worker.
   active <- rep(NA_integer_, length(cl))
   next_job <- 1L
   completed <- length(jobs) - length(pending)
@@ -367,8 +435,7 @@ parallel_conditions_progress <- function(start_worker, workers, jobs, pending, r
   dispatch <- function(worker) {
     if (next_job > length(pending)) return(invisible(NULL))
     id <- pending[next_job]
-    cl[[worker]] <<- start_worker()
-    send(cl[[worker]][[1L]], task, list(jobs[[id]]), tag=id)
+    send(cl[[worker]], task, list(jobs[[id]]), tag=id)
     active[worker] <<- id
     next_job <<- next_job + 1L
     invisible(NULL)
@@ -397,13 +464,11 @@ parallel_conditions_progress <- function(start_worker, workers, jobs, pending, r
   report(TRUE)
   while (any(!is.na(active))) {
     busy <- which(!is.na(active))
-    ready <- socketSelect(lapply(cl[busy], function(node) node[[1L]]$con),
+    ready <- socketSelect(lapply(cl[busy], function(node) node$con),
                           timeout=min(1, progress_seconds))
     for (worker in busy[ready]) {
       id <- active[worker]
-      value <- receive(cl[[worker]][[1L]])
-      try(parallel::stopCluster(cl[[worker]]), silent=TRUE)
-      cl[worker] <- list(NULL)
+      value <- receive(cl[[worker]])
       if (inherits(value, "try-error"))
         stop("Condition ", id, " failed: ", as.character(value),
              "\nCompleted-condition checkpoints remain available for restart.")
@@ -513,10 +578,15 @@ checkpoint_prepare <- function(jobs, directory, context) {
 ######################
 
   iter <- 100 #Number of replications
-  workers <- 5L #Number of parallel workers
+  workers <- 12L #Number of parallel workers
   output_dir <- file.path(here,"Rerun")
-  checkpoint_dir <- file.path(output_dir, "checkpoints")
+  checkpoint_dir <- Sys.getenv("STUDY2_CHECKPOINT_DIR", file.path(output_dir, "checkpoints"))
   walkov_cutoff <- 0.20 #Walk-Ov network loading cutoff
+  # Rescoring mode: NULL simulates the data. To rerun only the methods (WOS, Walk-Ov, bridge) on the
+  # networks of an earlier run, give its checkpoint folder (Rerun/checkpoints/<key>, with its
+  # networks-*.rds files). Data generation and EGA are then skipped; the conditions and
+  # replications must be the same as in that run.
+  rescore_from <- NULL
   methods <- c("ORM", "WalkOV", "Bridge20")
   sapply(c("detres", "detres2", "detres3", "detres4", "detres5", "detres6", "detres7",
            "specres", "specres2", "specres3", "specres4", "specres5", "specres6", "specres7"), function(n) {
@@ -562,33 +632,56 @@ checkpoint_prepare <- function(jobs, directory, context) {
       status[, ] <- "infeasible_design"
       iter_seq <- integer(0)
     } else iter_seq <- seq_len(iter)
+    # Rescoring mode: networks saved by an earlier run of the same condition
+    saved_samples <- if (is.null(rescore_from)) NULL else rescore_samples(condition)
     for (w in iter_seq) {
       # Seed shared across primary loadings and data types (common random numbers)
       replication_seed <- 20000 + (((((q - 1) * length(nvart) + k - 1) * length(sampt) + j - 1) *
                                     length(nfact) + i - 1) * length(corft) + t - 1) * iter + w
-      # Generate the data and estimate the network (EBICglasso, Walktrap)
-      drawn <- tryCatch(data.gen.nonempty(ncross=ncrosst[q], nvar=nvart[k], n=sampt[j], nfac=nfact[i],
-                          load=primload[h], crosssd=generator.crosssd, corf=corft[t], type=vartype[u],
-                          seed=replication_seed,
-                          estimate=function(x) EGA(x, model="glasso", algorithm="walktrap", plot.EGA=FALSE)),
-                          error=identity)
-      if (inherits(drawn, "error")) {
-        status[, w] <- paste("data_error:", conditionMessage(drawn))
-        next
+      if (is.null(saved_samples)) {
+        # Generate the data and estimate the network (EBICglasso, Walktrap)
+        drawn <- tryCatch(data.gen.nonempty(ncross=ncrosst[q], nvar=nvart[k], n=sampt[j], nfac=nfact[i],
+                            load=primload[h], crosssd=generator.crosssd, corf=corft[t], type=vartype[u],
+                            seed=replication_seed,
+                            estimate=function(x) EGA(x, model="glasso", algorithm="walktrap", plot.EGA=FALSE)),
+                            error=identity)
+        if (inherits(drawn, "error")) {
+          status[, w] <- paste("data_error:", conditionMessage(drawn))
+          networks[[w]] <- list(seed=replication_seed, error=conditionMessage(drawn))
+          next
+        }
+        datatot <- drawn$generated
+        ndimEGA <- drawn$fit
+        network <- ndimEGA$network
+        diag(network) <- 0
+        ndimEGA$network <- network
+        nodes <- colnames(datatot[[1L]])
+        truth <- datatot[[5L]]
+        true_overlap <- datatot[[4L]]
+        sample_redraws <- drawn$redraws
+      } else {
+        # Rescoring: the saved network, Walktrap communities and true communities
+        saved <- saved_samples[[w]]
+        if (is.null(saved) || !identical(saved$seed, replication_seed))
+          stop("The saved networks do not match replication ", w, " of this condition.")
+        if (!is.null(saved$error)) {
+          status[, w] <- paste("data_error:", saved$error)
+          networks[[w]] <- saved[c("seed", "error")]
+          next
+        }
+        ndimEGA <- saved_network(saved)
+        network <- ndimEGA$network
+        nodes <- saved$nodes
+        truth <- saved$truth
+        true_overlap <- saved$overlap
+        sample_redraws <- saved$redraws
       }
-      datatot <- drawn$generated
-      data <- datatot[[1L]]
-      ndimEGA <- drawn$fit
-      redraws[w] <- drawn$redraws
-      network <- ndimEGA$network
-      diag(network) <- 0
-      ndimEGA$network <- network
-      nodes <- colnames(data)
+      redraws[w] <- sample_redraws
       unassignedEGA[w] <- sum(is.na(ndimEGA$wc[nodes]))
       # Save the network, Walktrap communities and true communities
-      networks[[w]] <- list(seed=replication_seed, redraws=drawn$redraws, nodes=nodes,
+      networks[[w]] <- list(seed=replication_seed, redraws=sample_redraws, nodes=nodes,
                             weights=network[lower.tri(network)], walktrap=unname(ndimEGA$wc[nodes]),
-                            truth=datatot[[5L]], overlap=datatot[[4L]])
+                            truth=truth, overlap=true_overlap)
       if (any(!is.finite(network))) {
         status[, w] <- "nonfinite_network"
         next
@@ -596,15 +689,15 @@ checkpoint_prepare <- function(jobs, directory, context) {
       if (sum(abs(network)) == 0) {
         status[, w] <- "empty_network"
         unassignedEGA[w] <- length(nodes)
-        recovery[, w, ] <- rep(cover_recovery(datatot[[5L]], list(), nodes, datatot[[4L]], nfact[i]),
+        recovery[, w, ] <- rep(cover_recovery(truth, list(), nodes, true_overlap, nfact[i]),
                                each = length(methods))
         next
       }
 
       # Fit the methods (no WOS search if EGA finds one dimension)
-      unidimensional <- wos_unidimensional(ndimEGA)
+      unidimensional <- if (is.null(saved_samples)) wos_unidimensional(ndimEGA) else saved$unidimensional
       networks[[w]]$unidimensional <- unidimensional
-      fitted <- fit_methods(network, ndimEGA, unidimensional, datatot[[5L]], datatot[[4L]],
+      fitted <- fit_methods(network, ndimEGA, unidimensional, truth, true_overlap,
                             nodes, nfact[i], replication_seed)
       networks[[w]]$covers <- fitted$covers
       scores[, w] <- fitted$scores
@@ -641,21 +734,24 @@ checkpoint_prepare <- function(jobs, directory, context) {
 
   # Identify the settings and code, so saved results are only reused if both are the same
   checkpoint_signature <- function(jobs, context) {
-    settings <- mget(c("iter", "qorm_c", "qorm_beta", "qorm_lambda", "qorm_mu", "walkov_cutoff", "wos_budget", "wos_shakes", "wos_tolerance", "wos_max_extra", "wos_not_computed", "wos_split_sizes",
+    settings <- mget(c("iter", "rescore_from", "qorm_c", "qorm_beta", "qorm_lambda", "qorm_mu", "walkov_cutoff", "wos_budget", "wos_shakes", "wos_tolerance", "wos_max_extra", "wos_not_computed", "wos_split_sizes",
       "methods", "vartype", "primload", "ncrosst", "nvart", "sampt", "nfact", "corft"),
       envir=context, inherits=TRUE)
     definitions <- c("data.gen", "data.gen.nonempty", "population.model", "simulate.sample",
       "prepare_qorm", "qorm_membership", "prepare_scaled_orm_score",
       "walktrap_reference", "wos_unidimensional", "walkov_cover", "bridge_cover", "optimize_orm_cover", "wos_vns", "wos_best_bipartition",
-      "wos_canonical", "wos_key", "wos_split", "align_to_reference",
-      "recovery_metrics", "cover_recovery", "placement_recovery", "fit_methods", "run_condition")
+      "wos_canonical", "wos_key", "wos_split", "align_to_reference", "wos_vns_r", "wos_best_bipartition_r",
+      "recovery_metrics", "cover_recovery", "placement_recovery", "fit_methods", "run_condition",
+      "rescore_samples", "saved_network")
     code <- lapply(mget(definitions, envir=context, inherits=TRUE), function(f) {
       list(formals=formals(f), body=deparse(body(f)))
     })
     packages <- c("EGAnet", "GenOrd")
     versions <- setNames(vapply(packages, function(p) as.character(getNamespaceVersion(p)),
                                character(1)), packages)
-    manifest <- list(format=1L, jobs=jobs, settings=settings, code=code,
+    native <- c("Qorm.cpp","WOS-search.cpp","Ordinal.cpp","Qorm.R","WOS.R","Ordinal.R","WOS-fast.R")
+    hashes <- setNames(unname(tools::md5sum(file.path(algorithm_dir,native))),native)
+    manifest <- list(format=2L, sources=hashes, jobs=jobs, settings=settings, code=code,
                      packages=versions, R=as.character(getRversion()), RNG=RNGkind())
     path <- tempfile(fileext=".rds")
     on.exit(unlink(path), add=TRUE)
@@ -684,48 +780,18 @@ checkpoint_prepare <- function(jobs, directory, context) {
     }
     dir.create(output_dir, recursive=TRUE, showWarnings=FALSE)
     worker_log <- file.path(output_dir, "Simulation2-workers.log")
-    # Workers use a copy of the code, so it can be edited during the simulation
-    code_dir <- tempfile("study2-code-")
-    dir.create(code_dir)
-    if (!all(file.copy(file.path(algorithm_dir,c("Qorm.R", "WOS.R", "Qorm.cpp")), code_dir))) stop("Could not copy the worker code.")
-    cpp_cache <- file.path(code_dir, "cpp")
-    qorm_enable_cpp(code_dir, cpp_cache)
-    launch_worker <- function() {
-      cl <- parallel::makePSOCKcluster(1L, setup_timeout=60, outfile=worker_log)
-      ready <- FALSE
-      on.exit(if (!ready) try(parallel::stopCluster(cl), silent=TRUE), add=TRUE)
-      parallel::clusterCall(cl, function(path) {
-        assign(".simulation_message_log", file(path, open="a"), envir=.GlobalEnv)
-        sink(get(".simulation_message_log", envir=.GlobalEnv), type="message")
-        NULL
-      }, worker_log)
-      parallel::clusterEvalQ(cl, {library(EGAnet); library(GenOrd); NULL})
-      parallel::clusterCall(cl, function(folder, cache) {
-        for (file in c("Qorm.R", "WOS.R")) source(file.path(folder, file))
-        qorm_enable_cpp(folder, cache)
-        NULL
-      }, code_dir, cpp_cache)
-      parallel::clusterExport(cl, c("run_condition", "checkpoint_run_condition", "checkpoint_write",
-        "walkov_cover", "bridge_cover", "cover_recovery", "recovery_metrics", "placement_recovery", "fit_methods",
-        "vartype", "primload", "ncrosst", "nvart", "sampt", "nfact", "corft",
-        "iter", "methods", "walkov_cutoff", data.generator.names),
-        envir=environment(run_condition))
-      ready <- TRUE
-      cl
-    }
-    start_worker <- function() {
-      for (attempt in 1:5) {
-        cl <- tryCatch(launch_worker(), error=identity)
-        if (!inherits(cl, "error")) return(cl)
-        message("Worker did not start (attempt ", attempt, "): ", conditionMessage(cl))
-        Sys.sleep(5)
-      }
-      stop("Could not start a worker: ", conditionMessage(cl))
-    }
-    message("Running ", length(pending), " remaining conditions of ", length(jobs), " on ", workers,
-            " workers. Console progress every ", progress_seconds, " seconds.\n",
-            "Detailed worker output and warnings: ", worker_log)
-    parallel_conditions_progress(start_worker, workers, jobs, pending, results,
+    # Schedule larger networks first, keeping the original IDs and output order.
+    cost <- vapply(jobs[pending], function(job) {
+      items <- nvart[job$k] * nfact[job$i]
+      weight <- if (vartype[job$u]=="Ordinal") 2 else 1
+      items^2 * (1 + sampt[job$j]/5000) * weight
+    }, numeric(1))
+    pending <- pending[order(cost, decreasing=TRUE)]
+    count <- min(workers, length(pending))
+    message("Running ", length(pending), " conditions on ", count, " persistent workers.")
+    cl <- start_study2_workers(count, worker_log, environment(run_condition))
+    on.exit(parallel::stopCluster(cl), add=TRUE)
+    parallel_conditions_progress(cl, jobs, pending, results,
                                  environment(run_condition), progress_seconds)
   }
   # Not run when only the functions are loaded (COVER_SIM_DEFINE_ONLY = 1)

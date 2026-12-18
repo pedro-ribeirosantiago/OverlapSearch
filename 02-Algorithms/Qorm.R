@@ -112,12 +112,27 @@ prepare_qorm_r <- function(W, c = qorm_c, beta = qorm_beta, lambda = qorm_lambda
         back[g, ] <- colMeans(L[reference, , drop = FALSE])
         back[g, g] <- 0
       }
+      # Modularity change (times 2w / 2) from merging communities h and g:
+      # cross[h, g] is the sum of B between their primary members.
+      size <- tabulate(primary, K)
+      P <- 1 * outer(primary, seq_len(K), "==")
+      cross <- crossprod(P, B %*% P)
       for (i in overlaps) {
         held <- which(cover[i, ] > 0)
         for (h in setdiff(held, primary[i])) {
       # Temporarily assign the node exclusively to the secondary community.
           moved <- primary; moved[i] <- h
-          if (!coreless[h]) loading <- loading + loadings(moved, K, floored = qorm_floor != "none")[i, h]
+          if (!coreless[h]) {
+            guest <- loadings(moved, K, floored = qorm_floor != "none")[i, h]
+      # Merger cap: the loading on h is capped at its value after h is merged with
+      # any community the node does not belong to, when that merger raises modularity.
+            for (g in which(cover[i, ] == 0 & size > 0)) {
+              if (2 * cross[h, g] <= 1e-12 * total) next
+              merged <- moved; merged[primary == g] <- h
+              guest <- min(guest, loadings(merged, K, floored = qorm_floor != "none")[i, h])
+            }
+            loading <- loading + guest
+          }
           others <- setdiff(held, h)
           expected <- expected + sum(ifelse(own[others] > 0, L[i, others] / own[others], 0) * back[others, h])
         }

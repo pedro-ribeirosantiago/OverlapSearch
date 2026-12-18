@@ -29,6 +29,41 @@ if (!isTRUE(getOption("study1.define.only"))) {
 }
 source(file.path(algorithm_dir,"Qorm.R"), local = TRUE) #Overlap-reward modularity (Qorm)
 if (!isTRUE(getOption("study1.define.only"))) qorm_enable_cpp(algorithm_dir) #Faster C++ version
+source(file.path(algorithm_dir,"Ordinal.R"), local = TRUE) #Faster GenOrd for ordinal data, same results
+
+# C++ version of score.alternatives.r() (Simulation1.cpp, compiled together with
+# Qorm.cpp); with check = TRUE it must reproduce the R version exactly
+study1_cpp <- new.env()
+study1_enable_cpp <- function(folder = here, algorithms = algorithm_dir, check = TRUE,
+                              cache = file.path(tempdir(), "study1-cpp")) {
+  tools <- "/Library/Developer/CommandLineTools"
+  if (Sys.info()[["sysname"]] == "Darwin" && !nzchar(Sys.getenv("DEVELOPER_DIR")) && dir.exists(tools)) {
+    Sys.setenv(DEVELOPER_DIR = tools)
+    on.exit(Sys.unsetenv("DEVELOPER_DIR"), add = TRUE)
+  }
+  dir.create(cache, showWarnings = FALSE, recursive = TRUE)
+  code <- c(readLines(file.path(algorithms, "Qorm.cpp")), readLines(file.path(folder, "Simulation1.cpp")))
+  target <- file.path(cache, "Study1Scores.cpp")
+  if (!file.exists(target) || !identical(code, readLines(target))) writeLines(code, target)
+  compiled <- new.env()
+  Rcpp::sourceCpp(target, cacheDir = cache, env = compiled)
+  if (check) {
+    saved <- if (exists(".Random.seed", envir = .GlobalEnv)) get(".Random.seed", envir = .GlobalEnv)
+    on.exit(if (is.null(saved)) rm(".Random.seed", envir = .GlobalEnv) else
+      assign(".Random.seed", saved, envir = .GlobalEnv), add = TRUE)
+    set.seed(1)
+    z <- data.gen.population(4L, 2L, .5, .25, .5, cross, crosssd, max.communality)
+    edits <- unlist(lapply(make_alternatives(z$membership, 1L, 20L), `[[`, "edits"), recursive = FALSE)
+    net <- unname(z$W)
+    diag(net) <- 0
+    fast <- compiled$study1_score_alternatives(net, z$W, z$membership, edits, max.memberships,
+                                               qorm_c, qorm_beta, qorm_lambda, qorm_mu)
+    if (!identical(fast, score.alternatives.r(z$W, z$membership, edits)))
+      stop("The C++ scores differ from score.alternatives.r(). Scoring stays in R.", call. = FALSE)
+  }
+  study1_cpp$study1_score_alternatives <- compiled$study1_score_alternatives
+  invisible(TRUE)
+}
 
 ################################
 ### DATA GENERATION FUNCTION ###
@@ -185,7 +220,7 @@ sample.sizes <- design.sample.sizes #Sample size; integer(0) for the population 
 discrete.sample.types <- setdiff(design.data.types, "Continuous") #Ordinal and dichotomous data
 edit.counts <- 1:4 #Number of edits in the alternative assignments
 alternatives.per.edit.count <- 100L #Number of alternatives with 3 and with 4 edits (all are used for 1 and 2)
-workers <- 6L #Number of parallel workers
+workers <- 12L #Number of parallel workers
 progress.seconds <- 15 #Seconds between progress messages
 cross <- generator.cross #Cross-loading
 crosssd <- generator.crosssd #SD of the remaining loadings
@@ -405,76 +440,94 @@ adjusted.omega <- function(planted.pairs, candidate.pairs) {
   (observed - expected) / (1 - expected)
 }
 
+# Qorm and FuzzyMod scores of the true assignment and of each alternative. An
+# alternative is scored only if every item keeps 1 to max.memberships communities,
+# no community is empty and no two communities are identical (NA otherwise).
+score.alternatives.r <- function(W, membership, edits) {
+  orm <- prepare_qorm(W)
+  fuzzy <- prepare_fuzzy_cover_score(W)
+  as.cover <- function(M) lapply(seq_len(ncol(M)), function(g) which(M[, g]))
+  score <- function(M) c(orm(M), fuzzy(as.cover(M)))
+  valid <- logical(length(edits))
+  scores <- matrix(NA_real_, length(edits), 2L)
+  for (a in seq_along(edits)) {
+    alternative <- membership
+    alternative[edits[[a]]] <- !alternative[edits[[a]]]
+    valid[a] <- !(anyDuplicated(asplit(alternative, 2L)) || any(rowSums(alternative) > max.memberships) ||
+                  any(rowSums(alternative) == 0L) || any(colSums(alternative) == 0L))
+    if (valid[a]) scores[a, ] <- score(alternative)
+  }
+  list(planted = score(membership), valid = valid, ORM = scores[, 1L], FuzzyMod = scores[, 2L])
+}
+
+# The same scores from the C++ version (Simulation1.cpp) once study1_enable_cpp()
+# has run; it gives identical values and is checked against score.alternatives.r
+score.alternatives <- function(W, membership, edits) {
+  if (!exists("study1_score_alternatives", envir = study1_cpp, inherits = FALSE))
+    return(score.alternatives.r(W, membership, edits))
+  net <- unname(as.matrix(W))
+  diag(net) <- 0
+  study1_cpp$study1_score_alternatives(net, unname(as.matrix(W)), membership, edits, max.memberships,
+                                       qorm_c, qorm_beta, qorm_lambda, qorm_mu)
+}
+
 # Compare the true assignment with the alternatives using Qorm (ORM) and FuzzyMod
 compare.assignments <- function(W, membership, primary, tolerance, edit.seed,
                                 strata = assignment.alternatives(membership, primary, edit.seed)) {
   J <- nrow(membership)
-  orm <- prepare_qorm(W)
-  fuzzy <- prepare_fuzzy_cover_score(W)
-  as.cover <- function(M) lapply(seq_len(ncol(M)), function(g) which(M[, g]))
-  true.scores <- c(ORM = orm(membership), FuzzyMod = fuzzy(as.cover(membership)))
-  methods <- names(true.scores)
+  methods <- c("ORM", "FuzzyMod")
   overlap <- rowSums(membership) > 1L
-  tested.items <- logical(J)
-  ever.wins <- matrix(TRUE, J, length(methods), dimnames = list(NULL, methods))
-  # The true assignment is the first candidate for the highest score
-  best.scores <- true.scores
-  best.covers <- setNames(lapply(methods, function(method) list(integer())), methods)
-  cover.scores <- as.list(true.scores)
-  sensitivity.tested <- specificity.tested <- 0L
-  sensitivity.wins <- specificity.wins <- setNames(integer(length(methods)), methods)
-  multi.edit.tested <- 0L
-  multi.edit.wins <- setNames(integer(length(methods)), methods)
-  multi.node.tested <- 0L
-  multi.node.wins <- setNames(integer(length(methods)), methods)
+  edits <- unlist(lapply(strata, `[[`, "edits"), recursive = FALSE)
+  distance <- rep(vapply(strata, function(s) s$distance, numeric(1)),
+                  vapply(strata, function(s) length(s$edits), integer(1)))
+  batch <- score.alternatives(W, membership, edits)
+  true.scores <- setNames(batch$planted, methods)
+  valid <- batch$valid
+  edits <- edits[valid]
+  distance <- distance[valid]
+  scores <- cbind(ORM = batch$ORM[valid], FuzzyMod = batch$FuzzyMod[valid])
+  scores[is.na(scores)] <- -Inf
+  delta <- scores - rep(true.scores, each = nrow(scores))
+  # The true assignment scores higher than the alternative by more than the tolerance
+  true.preferred <- delta < -tolerance
 
   # Each changed item counts as one comparison
-  for (stratum in strata) {
-    for (edits in stratum$edits) {
-      alternative <- membership
-      alternative[edits] <- !alternative[edits]
-      if (anyDuplicated(asplit(alternative, 2L)) || any(rowSums(alternative) > max.memberships) ||
-          any(rowSums(alternative) == 0L) || any(colSums(alternative) == 0L)) next
-      changed.items <- unique((edits - 1L) %% J + 1L)
-      scores <- c(ORM = orm(alternative), FuzzyMod = fuzzy(as.cover(alternative)))
-      scores[is.na(scores)] <- -Inf
-      delta <- scores - true.scores
-      true.preferred <- delta < -tolerance
-      tested.items[changed.items] <- TRUE
-      if (any(!true.preferred)) ever.wins[changed.items, !true.preferred] <- FALSE
-      for (method in methods) {
-        value <- scores[[method]]
-        if (value < best.scores[[method]] - tolerance) next
-        if (value > best.scores[[method]] + tolerance) {
-          best.covers[[method]] <- list()
-          cover.scores[[method]] <- numeric()
-        }
-        best.scores[[method]] <- max(best.scores[[method]], value)
-        best.covers[[method]][[length(best.covers[[method]]) + 1L]] <- edits
-        cover.scores[[method]] <- c(cover.scores[[method]], value)
-      }
-      overlapping.changed <- sum(overlap[changed.items])
-      nonoverlapping.changed <- length(changed.items) - overlapping.changed
-      sensitivity.tested <- sensitivity.tested + overlapping.changed
-      specificity.tested <- specificity.tested + nonoverlapping.changed
-      sensitivity.wins <- sensitivity.wins + overlapping.changed * true.preferred
-      specificity.wins <- specificity.wins + nonoverlapping.changed * true.preferred
-      if (stratum$distance >= 2L) {
-        multi.edit.tested <- multi.edit.tested + 1L
-        multi.edit.wins <- multi.edit.wins + (delta > tolerance)
-        if (length(changed.items) > 1L) {
-          multi.node.tested <- multi.node.tested + 1L
-          multi.node.wins <- multi.node.wins + (delta > tolerance)
-        }
-      }
-    }
-  }
+  changed <- lapply(edits, function(e) unique((e - 1L) %% J + 1L))  # items changed by each alternative
+  size <- lengths(changed)
+  alternative <- rep(seq_along(changed), size)  # alternative of each changed item
+  item <- unlist(changed, use.names = FALSE)
+  tested.items <- logical(J)
+  tested.items[item] <- TRUE
+  # An item "ever wins" if the true assignment beats every alternative that changes it
+  ever.wins <- matrix(TRUE, J, length(methods), dimnames = list(NULL, methods))
+  for (method in methods) ever.wins[item[!true.preferred[alternative, method]], method] <- FALSE
+  # Changed items that are overlapping (sensitivity) or not (specificity)
+  overlapping.changed <- tabulate(alternative[overlap[item]], length(changed))
+  nonoverlapping.changed <- size - overlapping.changed
+  sensitivity.tested <- sum(overlapping.changed)
+  specificity.tested <- sum(nonoverlapping.changed)
+  sensitivity.wins <- colSums(overlapping.changed * true.preferred)
+  specificity.wins <- colSums(nonoverlapping.changed * true.preferred)
+  # Alternatives with 2 or more edits, and those among them that change 2 or more
+  # items, where the alternative scores higher than the true assignment
+  multi.edit <- distance >= 2L
+  multi.node <- multi.edit & size > 1L
+  multi.edit.tested <- sum(multi.edit)
+  multi.edit.wins <- colSums(delta[multi.edit, , drop = FALSE] > tolerance)
+  multi.node.tested <- sum(multi.node)
+  multi.node.wins <- colSums(delta[multi.node, , drop = FALSE] > tolerance)
+
+  # Highest score, and the assignments within the tolerance of it (the true
+  # assignment first, then the alternatives in the order they were tested)
+  best.scores <- vapply(methods, function(method) max(true.scores[[method]], scores[, method]),
+                        numeric(1))
 
   # Mean Omega of the assignments with the highest score
   planted.pairs <- shared.pairs(membership)
   omega <- vapply(methods, function(method) {
-    top <- cover.scores[[method]] >= best.scores[[method]] - tolerance
-    mean(vapply(best.covers[[method]][top], function(edits) {
+    candidates <- c(list(integer()), edits)
+    values <- c(true.scores[[method]], scores[, method])
+    mean(vapply(candidates[values >= best.scores[[method]] - tolerance], function(edits) {
       candidate <- membership
       candidate[edits] <- !candidate[edits]
       adjusted.omega(planted.pairs, shared.pairs(candidate))
@@ -1092,7 +1145,10 @@ run.study <- function(seed, workers, progress.seconds = 15, archive = archive.di
            ", but the library path provides GenOrd ", installed, " from ",
            dirname(find.package("GenOrd", lib.loc = .libPaths())),
            ". Restart R and run the study before anything loads GenOrd.", call. = FALSE)
+    # C++ contord and ordcont in place of GenOrd's, checked to give identical data
+    ordinal_enable_cpp(algorithm_dir)
   }
+  study1_enable_cpp()  # C++ scores of the alternatives, checked against score.alternatives.r
   storage <- prepare.study1.archive(seed, archive)
   discrete.storage <- prepare.discrete.archives(storage)
   set.seed(seed)
@@ -1144,15 +1200,23 @@ run.study <- function(seed, workers, progress.seconds = 15, archive = archive.di
   cluster <- parallel::makePSOCKcluster(workers, setup_timeout = 60, outfile = "")
   on.exit(parallel::stopCluster(cluster), add = TRUE)
   parallel::clusterCall(cluster, function(paths) .libPaths(paths), .libPaths())
-  parallel::clusterCall(cluster, function(folder) {
+  parallel::clusterCall(cluster, function(folder, discrete, study, enable) {
     source(file.path(folder, "Qorm.R"))
     qorm_enable_cpp(folder)
+    assign("study1_cpp", new.env(), envir = globalenv())
+    enable(study, folder, check = FALSE)  # checked once in the main process
+    if (discrete) {
+      source(file.path(folder, "Ordinal.R"))
+      ordinal_enable_cpp(folder)
+    }
     NULL
-  }, algorithm_dir)
+  }, algorithm_dir, length(sample.sizes) > 0L && length(discrete.sample.types) > 0L,
+  here, study1_enable_cpp)
   parallel::clusterExport(cluster, c("score.all.types", "combine.study1.types", "estimate.sample.sizes",
     "max.memberships",
     "score.discrete.condition", "generate.discrete.sample.bundle",
     "score.saved.condition", "score.condition", "compare.assignments",
+    "score.alternatives", "score.alternatives.r",
     "assignment.alternatives", "shared.pairs", "adjusted.omega",
     "prepare_fuzzy_cover_score", "make_alternatives", "edit_sets", "combinations",
     "read.study1.rds", "write.study1.rds", "generate.sample.bundle", "score.sample.bundle",
