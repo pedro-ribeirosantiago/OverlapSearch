@@ -1,0 +1,36 @@
+Package: OverTools
+Type: Package
+Title: Overlapping Communities in Psychological Networks
+Version: 0.1.0
+Authors@R: c(
+    person("Pedro Henrique", "Ribeiro Santiago", role = c("aut", "cre"),
+           email = "pedro.ribeirosantiago@adelaide.edu.au"),
+    person("Adrian", "Quintero", role = "aut",
+           email = "adrianquintero987@hotmail.com"))
+Description: Implements overlapping community detection for psychological
+    networks. Psychological items (e.g., symptoms) are often associated with
+    more than one construct, but traditional community detection algorithms
+    assign each item to a single community. The Overlap-Reward Modularity
+    ('Qorm()') extends the traditional modularity with a reward given when
+    items that are strongly (conditionally) associated with one or more
+    secondary communities are considered overlapping. The Walktrap-Guided
+    Overlap Search ('WOS()') detects overlapping communities by searching for
+    the community assignment that maximises the Overlap-Reward Modularity from
+    an initial Walktrap community assignment. The Walktrap with overlapping
+    symptoms algorithm ('WalkOv()'; Santiago et al., 2024
+    <doi:10.3758/s13428-024-02415-2>) considers items overlapping when their
+    network loadings on secondary communities are above 0.20. Networks
+    with overlapping communities can be plotted with 'plotOverlap()'. As in
+    Exploratory Graph Analysis (Golino & Epskamp, 2017
+    <doi:10.1371/journal.pone.0174035>), networks are estimated with 'EGAnet'
+    and 'qgraph' and the Walktrap algorithm is applied with 'igraph'; network
+    loadings are computed with 'EGAnet'.
+License: GPL (>= 3)
+Encoding: UTF-8
+Depends: R (>= 4.1)
+Imports: EGAnet (>= 2.0.0), ggplot2 (>= 3.5.0), grDevices, grid, igraph, qgraph, Rcpp, stats
+LinkingTo: Rcpp
+Suggests: lavaan, psychTools, testthat (>= 3.0.0)
+Config/testthat/edition: 3
+NeedsCompilation: yes
+Config/roxygen2/version: 8.0.0

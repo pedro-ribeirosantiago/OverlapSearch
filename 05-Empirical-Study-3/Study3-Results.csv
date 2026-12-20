@@ -1,0 +1,10 @@
+"Dataset","Method","Communities","Overlapping","Items","Qorm"
+"Big Five personality traits (Goldberg, 1992)","Walktrap",5,0,"",0.606871333851755
+"Big Five personality traits (Goldberg, 1992)","Walk-OV",5,0,"",0.606871333851755
+"Big Five personality traits (Goldberg, 1992)","WOS",5,0,"",0.606871333851755
+"Posttraumatic stress and depression (Duek et al., 2021)","Walktrap",3,0,"",0.279160406976624
+"Posttraumatic stress and depression (Duek et al., 2021)","Walk-OV",3,0,"",0.279160406976624
+"Posttraumatic stress and depression (Duek et al., 2021)","WOS",4,1,"PHQ7",0.318681768971278
+"OCD and depression (McNally et al., 2017)","Walktrap",4,0,"",0.444268202044049
+"OCD and depression (McNally et al., 2017)","Walk-OV",4,1,"incappetite",0.436520335588465
+"OCD and depression (McNally et al., 2017)","WOS",5,1,"fatigue",0.455991337940505
