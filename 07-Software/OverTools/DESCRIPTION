@@ -20,11 +20,15 @@ Description: Implements overlapping community detection for psychological
     symptoms algorithm ('WalkOv()'; Santiago et al., 2024
     <doi:10.3758/s13428-024-02415-2>) considers items overlapping when their
     network loadings on secondary communities are above 0.20. Networks
-    with overlapping communities can be plotted with 'plotOverlap()'. As in
-    Exploratory Graph Analysis (Golino & Epskamp, 2017
-    <doi:10.1371/journal.pone.0174035>), networks are estimated with 'EGAnet'
-    and 'qgraph' and the Walktrap algorithm is applied with 'igraph'; network
-    loadings are computed with 'EGAnet'.
+    with overlapping communities can be plotted with 'plotOverlap()'.
+    Following Exploratory Graph Analysis (Golino & Epskamp, 2017
+    <doi:10.1371/journal.pone.0174035>), correlation matrices are
+    computed with 'EGAnet' and partial correlation networks are
+    estimated using the graphical LASSO with extended Bayesian
+    information criterion (EBIC) model selection in 'qgraph'.
+    A unidimensionality check is conducted with 'EGAnet' prior to
+    community detection with the Walktrap algorithm in 'igraph'.
+    Network loadings are computed with 'EGAnet'.
 License: GPL (>= 3)
 Encoding: UTF-8
 Depends: R (>= 4.1)

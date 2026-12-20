@@ -80,7 +80,7 @@ Qorm: 0.516
 
 ## Citation
 
-To cite the Overlap-Reward Modularity or the Walktrap-Guided Overlap Search:
+To cite the Overlap-Reward Modularity (Q<sub>ORM</sub>) or the Walktrap-Guided Overlap Search (WOS):
 
 > Santiago, P. H. R., Sawyer, A., Quintero, A., & Jamieson, L. (2026).
 > Development of the Walktrap-Guided Overlap Search for overlapping community
